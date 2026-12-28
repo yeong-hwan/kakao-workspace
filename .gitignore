@@ -1,0 +1,7 @@
+.DS_Store
+.venv/
+__pycache__/
+.env
+*.log
+# AX 덤프에는 개인 대화가 섞일 수 있으므로 커밋하지 않는다
+/local/
