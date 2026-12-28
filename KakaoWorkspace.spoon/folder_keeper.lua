@@ -168,4 +168,19 @@ function FolderKeeper:folderTarget(n)
   return self.state.folders.lastActive[group.folder.id] or group.rooms[1]
 end
 
+-- 단축키용 폴더 번호. Herdr처럼 빈 폴더는 세지 않는다.
+function FolderKeeper:numberedFolderTarget(n)
+  for i, folder in ipairs(self.state.folders.list) do
+    if #self:roomsIn(folder.id) > 0 then n = n - 1 end
+    if n == 0 then return self:folderTarget(i) end
+  end
+end
+
+-- 활성 방과 같은 폴더(또는 미분류)의 N번째 방
+function FolderKeeper:siblingRoom(n)
+  local folderID = self.active and self:folderOf(self.active)
+  local rooms = folderID and self:roomsIn(folderID) or self:groups()[1].rooms
+  return rooms[n]
+end
+
 return FolderKeeper

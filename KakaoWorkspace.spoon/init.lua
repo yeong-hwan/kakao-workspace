@@ -61,6 +61,7 @@ function obj:setHotkeys(enabled)
   for _, key in ipairs(self.hotkeys) do
     if enabled then key:enable() else key:disable() end
   end
+  if enabled then self.folderKeys:start() else self.folderKeys:stop() end
 end
 
 function obj:hide()
@@ -259,12 +260,20 @@ function obj:start()
   table.insert(self.hotkeys, hs.hotkey.new({ "cmd" }, "n", function() self:promptFolder(); self:refresh() end))
   for n = 1, 9 do
     table.insert(self.hotkeys, hs.hotkey.new({ "cmd" }, tostring(n), function()
-      self:switchTo(self.keeper:orderedRooms()[n])
-    end))
-    table.insert(self.hotkeys, hs.hotkey.new({ "ctrl", "cmd" }, tostring(n), function()
-      self:openFolder(n)
+      self:switchTo(self.keeper:siblingRoom(n))
     end))
   end
+
+  -- Ctrl+숫자는 다른 앱이 전역 단축키로 이미 등록한 경우가 있어 hs.hotkey로는 실패한다.
+  -- 채팅창이 앞에 있는 동안만 그 키를 먼저 받고, 나머지 키는 그대로 통과시킨다.
+  local digits = {}
+  for n = 1, 9 do digits[hs.keycodes.map[tostring(n)]] = n end
+  self.folderKeys = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, function(event)
+    local n = digits[event:getKeyCode()]
+    if not n or not event:getFlags():containExactly({ "ctrl" }) then return false end
+    self.keyTimer = hs.timer.doAfter(0, function() self:switchTo(self.keeper:numberedFolderTarget(n)) end)
+    return true
+  end)
 
   self.dragTap = hs.eventtap.new({ hs.eventtap.event.types.leftMouseDragged }, function()
     local now = hs.timer.secondsSinceEpoch()
@@ -296,6 +305,7 @@ function obj:stop()
   self.timer:stop()
   self.watcher:stop()
   self.dragTap:stop()
+  self.folderKeys:stop()
   if self.observer then self.observer:stop(); self.observer = nil end
   for _, key in ipairs(self.hotkeys) do key:delete() end
   self.bar:delete()
