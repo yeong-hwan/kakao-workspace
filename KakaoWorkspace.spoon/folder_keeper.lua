@@ -35,6 +35,10 @@ function FolderKeeper:folderOf(roomID)
   return self.state.folders.of[roomID]
 end
 
+function FolderKeeper:hasRoom(roomID)
+  return indexOf(self.state.folders.order, roomID) ~= nil
+end
+
 -- 첫 항목은 항상 미분류(folder = nil)이고 이후는 폴더 순서다.
 function FolderKeeper:groups()
   local groups, byID = { { rooms = {} } }, {}
