@@ -72,6 +72,7 @@ end
 function obj:refresh()
   self.bar:checkRelease()
   local app, visible = self:sync()
+  self.visible = visible
   local front = app and app:isFrontmost()
   local focused = front and app:focusedWindow()
   local focusedID = focused and focused:id() and WM.roomID(app, focused)
@@ -107,6 +108,7 @@ function obj:refresh()
     f = win:frame()
   end
   self:moveBar(f)
+  if not hs.eventtap.checkMouseButtons().left then self:alignOthers(f) end
   self.bar:draw(TabBar.layout(self.keeper:groups(), id, self.keeper:folderOf(id), self.titles, f.w, TabBar.measure))
   if front and (not self.bar:isShowing() or self:barIsBehind(win:id())) then
     self.bar:raise()
@@ -126,10 +128,43 @@ function obj:unfloat(id, win)
   end)
 end
 
+local function sameFrame(a, b)
+  return a and b and math.abs(a.x - b.x) < 1 and math.abs(a.y - b.y) < 1
+    and math.abs(a.w - b.w) < 1 and math.abs(a.h - b.h) < 1
+end
+
+-- 나머지 채팅창을 활성 채팅창 자리에 겹쳐 둔다. 끄는 중에는 위치만 옮기고
+-- 크기는 버튼을 뗀 뒤 맞춘다. 최소 크기 때문에 똑같이 맞지 않는 창을 계속 건드리지 않도록
+-- 마지막으로 맞춘 결과를 기억한다.
+function obj:alignOthers(frame, dragging)
+  for id, win in pairs(self.visible) do
+    if id ~= self.keeper.active and not win:isMinimized() and not win:isFullScreen() then
+      local current, last = win:frame(), self.aligned[id]
+      if dragging then
+        if math.abs(current.x - frame.x) >= 1 or math.abs(current.y - frame.y) >= 1 then
+          win:setTopLeft({ x = frame.x, y = frame.y })
+        end
+      elseif not sameFrame(current, frame)
+        and not (last and sameFrame(last.target, frame) and sameFrame(last.result, current)) then
+        win:setFrame(frame, 0)
+        self.aligned[id] = { target = frame, result = win:frame() }
+      end
+    end
+  end
+end
+
 -- 드래그 중에는 주기적 갱신을 기다리지 않고 위치만 바로 맞춘다.
 function obj:follow()
-  local win = self.windows[self.keeper.active]
-  if win and self.bar:isShowing() then self:moveBar(win:frame()) end
+  local app = WM.app()
+  local focused = app and app:isFrontmost() and app:focusedWindow()
+  local id = focused and focused:id() and WM.roomID(app, focused)
+  -- 방금 다른 채팅창을 잡았다면 그 창을 기준으로 바꾼다.
+  if id and id ~= self.keeper.active and self.keeper:hasRoom(id) then self:refresh() end
+  local win = self.visible[self.keeper.active]
+  if not win or win:isFullScreen() or not self.bar:isShowing() then return end
+  local frame = win:frame()
+  self:moveBar(frame)
+  self:alignOthers(frame, true)
 end
 
 -- 창 이동과 크기 변경 알림은 앱 단위로 구독하며, 앱이 재실행되면 다시 건다.
@@ -246,6 +281,7 @@ end
 function obj:start()
   if self.timer then return self end
   self.windows, self.titles, self.unfloated, self.isNew = {}, {}, {}, {}
+  self.visible, self.aligned = {}, {}
   local saved = hs.fs.attributes(STATE_FILE) and hs.json.read(STATE_FILE)
   self.keeper = FolderKeeper.new(saved)
   self.bar = TabBar.new(function(item, right) self:onClick(item, right) end,
