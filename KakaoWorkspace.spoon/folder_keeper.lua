@@ -1,0 +1,149 @@
+-- 폴더 소속과 정규 순서를 관리하는 순수 로직. Hammerspoon API에 의존하지 않는다.
+-- 사이드바, 탭 바, 단축키는 모두 여기서 계산한 순서를 사용한다.
+local FolderKeeper = {}
+FolderKeeper.__index = FolderKeeper
+
+local function indexOf(list, match)
+  for i, v in ipairs(list) do
+    if v == match or (type(v) == "table" and v.id == match) then return i end
+  end
+end
+
+local function insertAt(list, value, index)
+  index = math.max(1, math.min(index or #list + 1, #list + 1))
+  table.insert(list, index, value)
+end
+
+function FolderKeeper.new(state, newID)
+  return setmetatable({
+    state = state or {
+      version = 1,
+      folders = { list = {}, of = {}, order = {}, lastActive = {} },
+      agentAccess = {},
+    },
+    newID = newID or function() return hs.host.uuid() end,
+    active = nil,
+  }, FolderKeeper)
+end
+
+function FolderKeeper:folder(id)
+  local i = indexOf(self.state.folders.list, id)
+  return i and self.state.folders.list[i], i
+end
+
+function FolderKeeper:folderOf(roomID)
+  return self.state.folders.of[roomID]
+end
+
+-- 첫 항목은 항상 미분류(folder = nil)이고 이후는 폴더 순서다.
+function FolderKeeper:groups()
+  local groups, byID = { { rooms = {} } }, {}
+  for _, folder in ipairs(self.state.folders.list) do
+    local group = { folder = folder, rooms = {} }
+    groups[#groups + 1] = group
+    byID[folder.id] = group
+  end
+  for _, roomID in ipairs(self.state.folders.order) do
+    local group = byID[self:folderOf(roomID)] or groups[1]
+    table.insert(group.rooms, roomID)
+  end
+  return groups
+end
+
+function FolderKeeper:orderedRooms()
+  local rooms = {}
+  for _, group in ipairs(self:groups()) do
+    for _, roomID in ipairs(group.rooms) do rooms[#rooms + 1] = roomID end
+  end
+  return rooms
+end
+
+function FolderKeeper:createFolder(name, color)
+  local folder = { id = self.newID(), name = name, color = color, collapsed = false }
+  table.insert(self.state.folders.list, folder)
+  return folder
+end
+
+function FolderKeeper:moveFolder(id, index)
+  local folder, from = self:folder(id)
+  assert(folder, "unknown folder")
+  table.remove(self.state.folders.list, from)
+  insertAt(self.state.folders.list, folder, index)
+end
+
+function FolderKeeper:deleteFolder(id)
+  local folder, index = self:folder(id)
+  assert(folder, "unknown folder")
+  local f = self.state.folders
+  for roomID, folderID in pairs(f.of) do
+    if folderID == id then f.of[roomID] = nil end
+  end
+  f.lastActive[id] = nil
+  table.remove(f.list, index)
+end
+
+function FolderKeeper:openRoom(roomID)
+  local f = self.state.folders
+  if indexOf(f.order, roomID) then return end
+  table.insert(f.order, roomID)
+  f.of[roomID] = self.active and self:folderOf(self.active)
+end
+
+-- 재식별이 입증되지 않았으므로 닫힌 방의 소속과 권한은 남기지 않는다.
+function FolderKeeper:closeRoom(roomID)
+  local f = self.state.folders
+  local index = indexOf(f.order, roomID)
+  if not index then return end
+  table.remove(f.order, index)
+  self:forgetLastActive(roomID)
+  f.of[roomID] = nil
+  self.state.agentAccess[roomID] = nil
+  if self.active == roomID then self.active = nil end
+end
+
+function FolderKeeper:forgetLastActive(roomID)
+  local lastActive, folderID = self.state.folders.lastActive, self:folderOf(roomID)
+  if folderID and lastActive[folderID] == roomID then lastActive[folderID] = nil end
+end
+
+-- index는 대상 폴더 안에서의 위치이며 생략하면 맨 뒤다. folderID가 nil이면 미분류다.
+function FolderKeeper:moveRoom(roomID, folderID, index)
+  local f = self.state.folders
+  assert(indexOf(f.order, roomID), "unknown room")
+  assert(folderID == nil or self:folder(folderID), "unknown folder")
+  if self:folderOf(roomID) ~= folderID then self:forgetLastActive(roomID) end
+
+  table.remove(f.order, indexOf(f.order, roomID))
+  f.of[roomID] = folderID
+  local order = {}
+  for _, group in ipairs(self:groups()) do
+    if (group.folder and group.folder.id) == folderID then
+      insertAt(group.rooms, roomID, index)
+    end
+    for _, id in ipairs(group.rooms) do order[#order + 1] = id end
+  end
+  f.order = order
+end
+
+function FolderKeeper:activate(roomID)
+  self.active = roomID
+  local folderID = self:folderOf(roomID)
+  if folderID then self.state.folders.lastActive[folderID] = roomID end
+end
+
+function FolderKeeper:neighbor(delta)
+  local rooms = self:orderedRooms()
+  if #rooms == 0 then return nil end
+  local index = indexOf(rooms, self.active)
+  if not index then return rooms[1] end
+  return rooms[(index - 1 + delta) % #rooms + 1]
+end
+
+-- N번째 폴더로 전환할 때 열 방
+function FolderKeeper:folderTarget(n)
+  local group = self:groups()[n + 1]
+  if not group then return nil end
+  return self.state.folders.lastActive[group.folder.id] or group.rooms[1]
+end
+
+return FolderKeeper

@@ -1,0 +1,140 @@
+-- 실행: lua tests/test_folder_keeper.lua (레포 루트에서)
+package.path = "./KakaoWorkspace.spoon/?.lua;" .. package.path
+local FolderKeeper = require("folder_keeper")
+
+local failed, count = 0, 0
+local function test(name, fn)
+  count = count + 1
+  local ok, err = pcall(fn)
+  if not ok then failed = failed + 1 end
+  print((ok and "ok   " or "FAIL ") .. name .. (ok and "" or "\n     " .. tostring(err)))
+end
+local function eq(actual, expected)
+  if actual ~= expected then
+    error(("expected %s, got %s"):format(tostring(expected), tostring(actual)), 2)
+  end
+end
+local function order(k) return table.concat(k:orderedRooms(), " ") end
+
+-- 미분류 a, 개인 b c, 업무 d
+local function fixture()
+  local n = 0
+  local k = FolderKeeper.new(nil, function() n = n + 1; return "f" .. n end)
+  k:createFolder("개인", "blue")
+  k:createFolder("업무 🏢", "orange")
+  for _, r in ipairs({ "d", "c", "a", "b" }) do k:openRoom(r) end
+  k:moveRoom("b", "f1")
+  k:moveRoom("c", "f1")
+  k:moveRoom("d", "f2")
+  return k
+end
+
+test("미분류가 먼저, 이후 폴더 순서", function() eq(order(fixture()), "a b c d") end)
+
+test("폴더 이동 시 소속 방도 함께 이동", function()
+  local k = fixture()
+  k:moveFolder("f2", 1)
+  eq(order(k), "a d b c")
+end)
+
+test("폴더 안에서 순서 변경", function()
+  local k = fixture()
+  k:moveRoom("c", "f1", 1)
+  eq(order(k), "a c b d")
+end)
+
+test("다른 폴더의 지정 위치와 미분류로 이동", function()
+  local k = fixture()
+  k:moveRoom("d", "f1", 2)
+  eq(order(k), "a b d c")
+  k:moveRoom("b", nil, 1)
+  eq(order(k), "b a d c")
+  eq(k:folderOf("b"), nil)
+end)
+
+test("폴더 삭제 시 방은 미분류로", function()
+  local k = fixture()
+  k:deleteFolder("f1")
+  eq(order(k), "a b c d")
+  eq(k:folderOf("b"), nil)
+  eq(#k:groups(), 2)
+end)
+
+test("빈 폴더도 groups에 남음", function()
+  local k = fixture()
+  k:createFolder("기타", "gray")
+  local g = k:groups()
+  eq(#g, 4)
+  eq(g[4].folder.name, "기타")
+  eq(#g[4].rooms, 0)
+end)
+
+test("새 방은 직전에 본 방의 폴더로", function()
+  local k = fixture()
+  k:activate("d")
+  k:openRoom("e")
+  eq(k:folderOf("e"), "f2")
+  k:activate("a")
+  k:openRoom("g")
+  eq(k:folderOf("g"), nil)
+end)
+
+test("이미 열린 방을 다시 열어도 변화 없음", function()
+  local k = fixture()
+  k:openRoom("b")
+  eq(order(k), "a b c d")
+end)
+
+test("닫힌 방은 매핑, 권한, 마지막 활성에서 모두 제거", function()
+  local k = fixture()
+  k:activate("c")
+  k.state.agentAccess.c = { mode = "manual", remoteSend = true }
+  k:closeRoom("c")
+  eq(order(k), "a b d")
+  eq(k:folderOf("c"), nil)
+  eq(k.state.agentAccess.c, nil)
+  eq(k.active, nil)
+  eq(k:folderTarget(1), "b")
+end)
+
+test("폴더 단축키는 마지막 활성 방, 없으면 첫 방, 빈 폴더는 nil", function()
+  local k = fixture()
+  eq(k:folderTarget(1), "b")
+  k:activate("c")
+  k:activate("a")
+  eq(k:folderTarget(1), "c")
+  k:createFolder("기타", "gray")
+  eq(k:folderTarget(3), nil)
+  eq(k:folderTarget(9), nil)
+end)
+
+test("방을 옮기면 이전 폴더의 마지막 활성도 정리", function()
+  local k = fixture()
+  k:activate("c")
+  k:moveRoom("c", "f2")
+  eq(k:folderTarget(1), "b")
+end)
+
+test("다음/이전은 정규 순서로 순환", function()
+  local k = fixture()
+  k:activate("a")
+  eq(k:neighbor(1), "b")
+  eq(k:neighbor(-1), "d")
+  k:activate("d")
+  eq(k:neighbor(1), "a")
+end)
+
+test("방이 없거나 활성 방이 없을 때 이동", function()
+  eq(FolderKeeper.new():neighbor(1), nil)
+  eq(fixture():neighbor(1), "a")
+end)
+
+test("없는 폴더나 방으로는 이동할 수 없음", function()
+  local k = fixture()
+  eq(pcall(k.moveRoom, k, "a", "nope"), false)
+  eq(pcall(k.moveRoom, k, "nope", "f1"), false)
+  eq(order(k), "a b c d")
+end)
+
+print(("%d tests, %d failed"):format(count, failed))
+os.exit(failed == 0 and 0 or 1)
