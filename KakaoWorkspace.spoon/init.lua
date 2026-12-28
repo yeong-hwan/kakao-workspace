@@ -69,6 +69,7 @@ function obj:hide()
 end
 
 function obj:refresh()
+  self.bar:checkRelease()
   local app, visible = self:sync()
   local front = app and app:isFrontmost()
   local focused = front and app:focusedWindow()
@@ -233,12 +234,21 @@ function obj:onClick(item, right)
   else self:openFolder(select(2, self.keeper:folder(item.id))) end
 end
 
+function obj:onDrop(id, target)
+  -- 끄는 동안 채팅창이 닫혔을 수 있다.
+  if not self.keeper:hasRoom(id) then return end
+  self.keeper:moveRoom(id, target.folder, target.index)
+  self:save()
+  self:refresh()
+end
+
 function obj:start()
   if self.timer then return self end
   self.windows, self.titles, self.unfloated, self.isNew = {}, {}, {}, {}
   local saved = hs.fs.attributes(STATE_FILE) and hs.json.read(STATE_FILE)
   self.keeper = FolderKeeper.new(saved)
-  self.bar = TabBar.new(function(item, right) self:onClick(item, right) end)
+  self.bar = TabBar.new(function(item, right) self:onClick(item, right) end,
+    function(id, target) self:onDrop(id, target) end)
   self.popup = hs.menubar.new(false)
 
   self.hotkeys = {
