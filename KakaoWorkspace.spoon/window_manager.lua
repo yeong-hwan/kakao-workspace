@@ -46,4 +46,76 @@ function M.isClosed(app, roomID)
   return spaces ~= nil and #spaces == 0
 end
 
+function M.isFloating(win)
+  for _, w in ipairs(hs.window.list(false) or {}) do
+    if w.kCGWindowNumber == win:id() then return w.kCGWindowLayer > 0 end
+  end
+  return false
+end
+
+-- 고정이 켜져 있어도 항목 이름이 "Float on top" 그대로인 토글이다(26.11.0).
+-- 이름만으로는 상태를 알 수 없으므로 isFloating일 때만 누른다.
+M.FLOAT_TOGGLE = {
+  "항상 위에 유지", "Float on top", "最前面に表示",
+  "항상 위에 두기 해제", "Remove from top", "最前面表示を解除",
+}
+
+local MENU_BUTTON = "_NS:83" -- KakaoTalk 26.11.0. 바로 옆에 통화 버튼이 있다.
+
+-- AX로 누를 수 없는 버튼을 클릭한다. 그 자리에 실제로 그 버튼이 있을 때만 누른다.
+local function clickButton(win, identifier)
+  local button
+  for _, c in ipairs(hs.axuielement.windowElement(win):attributeValue("AXChildren") or {}) do
+    if c:attributeValue("AXIdentifier") == identifier then button = c end
+  end
+  local f = button and button:attributeValue("AXFrame")
+  if not f then return end
+  local point = { x = f.x + f.w / 2, y = f.y + f.h / 2 }
+  local hit = hs.axuielement.systemElementAtPosition(point)
+  if not hit or hit:attributeValue("AXIdentifier") ~= identifier then return end
+  local mouse = hs.mouse.absolutePosition()
+  hs.eventtap.leftClick(point, 0)
+  return button, function() hs.mouse.absolutePosition(mouse) end
+end
+
+-- 메인 창의 채팅 목록을 앞으로 가져온다.
+function M.showChatList(app)
+  for _, win in ipairs(app:allWindows()) do
+    if hs.axuielement.windowElement(win):attributeValue("AXIdentifier") == "Main Window" then
+      if win:isMinimized() then win:unminimize() end
+      win:focus()
+      M.listTimer = hs.timer.doAfter(0.3, function()
+        local _, restoreMouse = clickButton(win, "chatrooms")
+        if restoreMouse then M.listTimer = hs.timer.doAfter(0.05, restoreMouse) end
+      end)
+      return true
+    end
+  end
+  return false
+end
+
+-- 채팅창 메뉴를 열어 titles 중 하나와 이름이 정확히 같은 항목을 누른다.
+-- 메뉴는 열려 있을 때만 AX로 읽을 수 있어서 버튼을 실제로 클릭해야 한다.
+function M.pickMenuItem(win, titles, done)
+  local button, restoreMouse = clickButton(win, MENU_BUTTON)
+  if not button then return done(false) end
+  local tries = 0
+  M.menuTimer = hs.timer.doEvery(0.05, function()
+    tries = tries + 1
+    local menu = child(button, "AXMenu")
+    if not menu and tries < 20 then return end
+    M.menuTimer:stop()
+    restoreMouse()
+    if not menu then return done(false) end
+    for _, item in ipairs(menu:attributeValue("AXChildren") or {}) do
+      if hs.fnutils.contains(titles, item:attributeValue("AXTitle")) then
+        item:performAction("AXPress")
+        return done(true)
+      end
+    end
+    menu:performAction("AXCancel")
+    done(false)
+  end)
+end
+
 return M

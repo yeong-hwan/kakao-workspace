@@ -8,7 +8,6 @@ local TabBar = dofile(here .. "tab_bar.lua")
 
 local STATE_DIR = os.getenv("HOME") .. "/Library/Application Support/KakaoWorkspace"
 local STATE_FILE = STATE_DIR .. "/state.json"
-local COLORS = { "blue", "orange", "green", "purple", "red", "gray" }
 
 function obj:save()
   hs.fs.mkdir(STATE_DIR)
@@ -33,7 +32,7 @@ function obj:sync()
     if not self.keeper:hasRoom(id) then new[#new + 1] = id end
   end
   table.sort(new)
-  for _, id in ipairs(new) do self.keeper:openRoom(id); changed = true end
+  for _, id in ipairs(new) do self.keeper:openRoom(id); self.isNew[id] = true; changed = true end
   if changed then self:save() end
   return app, visible
 end
@@ -75,6 +74,10 @@ function obj:refresh()
   local focused = front and app:focusedWindow()
   local focusedID = focused and focused:id() and WM.roomID(app, focused)
   if focusedID and visible[focusedID] and self.keeper.active ~= focusedID then
+    -- 새로 연 채팅창은 보고 있던 채팅창 자리에 겹쳐 놓는다.
+    local previous = visible[self.keeper.active]
+    if self.isNew[focusedID] and previous then focused:setFrame(previous:frame(), 0) end
+    self.isNew[focusedID] = nil
     self.keeper:activate(focusedID)
     self:save()
   end
@@ -91,6 +94,7 @@ function obj:refresh()
   self.missing = 0
   if app:isHidden() or win:isMinimized() or win:isFullScreen() then return self:hide() end
   self:setHotkeys(front and focusedID == id)
+  if focusedID == id then self:unfloat(id, win) end
 
   local f, top = win:frame(), win:screen():frame().y
   if front and f.y < top + TabBar.height and not hs.eventtap.checkMouseButtons().left then
@@ -101,10 +105,23 @@ function obj:refresh()
     f = win:frame()
   end
   self:moveBar(f)
-  self.bar:draw(TabBar.layout(self.keeper:groups(), id, self.keeper:folderOf(id), self.titles, f.w))
+  self.bar:draw(TabBar.layout(self.keeper:groups(), id, self.keeper:folderOf(id), self.titles, f.w, TabBar.measure))
   if front and (not self.bar:isShowing() or self:barIsBehind(win:id())) then
     self.bar:raise()
   end
+end
+
+-- "항상 위에 유지"가 켜진 채팅창은 다른 탭을 가리므로 끈다.
+-- 실패하면 메뉴를 반복해서 열지 않도록, 꺼진 것을 확인할 때까지 창마다 한 번만 시도한다.
+function obj:unfloat(id, win)
+  if not WM.isFloating(win) then self.unfloated[id] = nil; return end
+  if self.unfloated[id] or hs.eventtap.checkMouseButtons().left then return end
+  self.unfloated[id] = true
+  WM.pickMenuItem(win, WM.FLOAT_TOGGLE, function(ok)
+    if not ok then
+      hs.alert.show("이 채팅창의 '항상 위에 유지'를 끄지 못했습니다. 채팅창 메뉴(≡)에서 꺼주세요.", 4)
+    end
+  end)
 end
 
 -- 드래그 중에는 주기적 갱신을 기다리지 않고 위치만 바로 맞춘다.
@@ -135,6 +152,13 @@ function obj:switchTo(id)
   self:refresh()
 end
 
+function obj:newChat()
+  local app = WM.app()
+  if not app or not WM.showChatList(app) then
+    hs.alert.show("카카오톡 메인 창을 열어주세요.", 2)
+  end
+end
+
 function obj:promptFolder(folder)
   local button, name = hs.dialog.textPrompt(folder and "폴더 이름 변경" or "새 폴더",
     "폴더 이름을 입력하세요.", folder and folder.name or "", "확인", "취소")
@@ -144,7 +168,7 @@ function obj:promptFolder(folder)
   if button ~= "확인" or name == "" then return end
   if folder then folder.name = name
   else
-    folder = self.keeper:createFolder(name, COLORS[#self.keeper.state.folders.list % #COLORS + 1])
+    folder = self.keeper:createFolder(name, TabBar.colorOrder[#self.keeper.state.folders.list % #TabBar.colorOrder + 1])
   end
   self:save()
   return folder
@@ -204,13 +228,14 @@ function obj:onClick(item, right)
     self.popup:setMenu(menu)
     self.popup:popupMenu(hs.mouse.absolutePosition())
   elseif item.kind == "room" then self:switchTo(item.id)
-  elseif item.kind == "add" then self:promptFolder(); self:refresh()
+  elseif item.kind == "add" and right then self:promptFolder(); self:refresh()
+  elseif item.kind == "add" then self:newChat()
   else self:openFolder(select(2, self.keeper:folder(item.id))) end
 end
 
 function obj:start()
   if self.timer then return self end
-  self.windows, self.titles = {}, {}
+  self.windows, self.titles, self.unfloated, self.isNew = {}, {}, {}, {}
   local saved = hs.fs.attributes(STATE_FILE) and hs.json.read(STATE_FILE)
   self.keeper = FolderKeeper.new(saved)
   self.bar = TabBar.new(function(item, right) self:onClick(item, right) end)
@@ -220,6 +245,8 @@ function obj:start()
     hs.hotkey.new({ "ctrl" }, "tab", function() self:switchTo(self.keeper:neighbor(1)) end),
     hs.hotkey.new({ "ctrl", "shift" }, "tab", function() self:switchTo(self.keeper:neighbor(-1)) end),
   }
+  table.insert(self.hotkeys, hs.hotkey.new({ "cmd" }, "t", function() self:newChat() end))
+  table.insert(self.hotkeys, hs.hotkey.new({ "cmd" }, "n", function() self:promptFolder(); self:refresh() end))
   for n = 1, 9 do
     table.insert(self.hotkeys, hs.hotkey.new({ "cmd" }, tostring(n), function()
       self:switchTo(self.keeper:orderedRooms()[n])
