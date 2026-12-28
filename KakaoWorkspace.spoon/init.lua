@@ -35,41 +35,102 @@ function obj:sync()
   table.sort(new)
   for _, id in ipairs(new) do self.keeper:openRoom(id); changed = true end
   if changed then self:save() end
-  return app
+  return app, visible
+end
+
+-- 탭 바는 카카오톡 창과 같은 층에 둔다. 카카오톡이 앞에 왔는데 탭 바가
+-- 다른 창 뒤에 묻혀 있을 때만 앞으로 올린다. 그래야 다른 앱 창을 가리지 않는다.
+function obj:barIsBehind(windowID)
+  self.barID = self.barID or self.bar:windowID()
+  if not self.barID then return false end -- 막 띄운 직후. 다음 갱신에서 확인한다.
+  -- macOS는 비활성 앱의 창을 앞 창 바로 뒤에 놓는다. 겹치지 않으므로 그 상태도 정상이다.
+  local ids = hs.window._orderedwinids()
+  for i, id in ipairs(ids) do
+    if id == self.barID then return false end
+    if id == windowID then return ids[i + 1] ~= self.barID end
+  end
+  return true
+end
+
+function obj:moveBar(frame)
+  self.bar:setFrame({ x = frame.x, y = frame.y - TabBar.height, w = frame.w, h = TabBar.height })
+end
+
+function obj:setHotkeys(enabled)
+  if self.hotkeysOn == enabled then return end
+  self.hotkeysOn = enabled
+  for _, key in ipairs(self.hotkeys) do
+    if enabled then key:enable() else key:disable() end
+  end
+end
+
+function obj:hide()
+  self.bar:hide()
+  self:setHotkeys(false)
 end
 
 function obj:refresh()
-  local app = self:sync()
-  local win = app and app:isFrontmost() and app:focusedWindow()
-  local id = win and win:id() and WM.roomID(app, win)
-  if not id or not self.keeper:hasRoom(id) or win:isFullScreen() then return self:hide() end
+  local app, visible = self:sync()
+  local front = app and app:isFrontmost()
+  local focused = front and app:focusedWindow()
+  local focusedID = focused and focused:id() and WM.roomID(app, focused)
+  if focusedID and visible[focusedID] and self.keeper.active ~= focusedID then
+    self.keeper:activate(focusedID)
+    self:save()
+  end
 
-  if self.keeper.active ~= id then self.keeper:activate(id); self:save() end
+  local id = self.keeper.active
+  local win = id and visible[id]
+  if not win then
+    -- 데스크탑 전환 중에는 잠시 안 보일 수 있으므로 두 번 연속일 때만 숨긴다.
+    self.missing = (self.missing or 0) + 1
+    self:setHotkeys(false)
+    if self.missing >= 2 then self:hide() end
+    return
+  end
+  self.missing = 0
+  if app:isHidden() or win:isMinimized() or win:isFullScreen() then return self:hide() end
+  self:setHotkeys(front and focusedID == id)
+
   local f, top = win:frame(), win:screen():frame().y
-  if f.y < top + TabBar.height then
+  if front and f.y < top + TabBar.height and not hs.eventtap.checkMouseButtons().left then
     local bottom = f.y + f.h
     f.y = top + TabBar.height
     f.h = bottom - f.y
     win:setFrame(f, 0)
     f = win:frame()
   end
-  self.bar:draw(
-    TabBar.layout(self.keeper:groups(), id, self.keeper:folderOf(id), self.titles, f.w),
-    { x = f.x, y = f.y - TabBar.height, w = f.w, h = TabBar.height })
-  self.bar:show()
-  for _, key in ipairs(self.hotkeys) do key:enable() end
+  self:moveBar(f)
+  self.bar:draw(TabBar.layout(self.keeper:groups(), id, self.keeper:folderOf(id), self.titles, f.w))
+  if front and (not self.bar:isShowing() or self:barIsBehind(win:id())) then
+    self.bar:raise()
+  end
 end
 
-function obj:hide()
-  self.bar:hide()
-  for _, key in ipairs(self.hotkeys) do key:disable() end
+-- 드래그 중에는 주기적 갱신을 기다리지 않고 위치만 바로 맞춘다.
+function obj:follow()
+  local win = self.windows[self.keeper.active]
+  if win and self.bar:isShowing() then self:moveBar(win:frame()) end
+end
+
+-- 창 이동과 크기 변경 알림은 앱 단위로 구독하며, 앱이 재실행되면 다시 건다.
+function obj:observe(app)
+  if self.observer and self.observedPID == app:pid() then return end
+  if self.observer then self.observer:stop() end
+  self.observedPID = app:pid()
+  self.observer = hs.axuielement.observer.new(app:pid())
+  self.observer:callback(function() self:follow() end)
+  local el = hs.axuielement.applicationElement(app)
+  self.observer:addWatcher(el, "AXWindowMoved")
+  self.observer:addWatcher(el, "AXWindowResized")
+  self.observer:start()
 end
 
 -- 현재 방과 같은 자리에 겹쳐 놓고 전환한다.
 function obj:switchTo(id)
   local win, current = self.windows[id], self.windows[self.keeper.active]
-  if not win or id == self.keeper.active then return end
-  if current then win:setFrame(current:frame(), 0) end
+  if not win then return end
+  if current and current ~= win then win:setFrame(current:frame(), 0) end
   win:focus()
   self:refresh()
 end
@@ -112,10 +173,14 @@ end
 
 function obj:folderMenu(id)
   local folder, index = self.keeper:folder(id)
+  local active = self.keeper.active
   local function move(to)
     return function() self.keeper:moveFolder(id, to); self:save(); self:refresh() end
   end
   return {
+    { title = "현재 채팅방을 여기로 이동", disabled = not active or self.keeper:folderOf(active) == id,
+      fn = function() self.keeper:moveRoom(active, id); self:save(); self:refresh() end },
+    { title = "-" },
     { title = "이름 변경…", fn = function() self:promptFolder(folder); self:refresh() end },
     { title = "앞으로 이동", disabled = index == 1, fn = move(index - 1) },
     { title = "뒤로 이동", disabled = index == #self.keeper.state.folders.list, fn = move(index + 1) },
@@ -126,18 +191,21 @@ function obj:folderMenu(id)
   }
 end
 
+function obj:openFolder(n)
+  local target = self.keeper:folderTarget(n)
+  if target then self:switchTo(target)
+  elseif self.keeper.state.folders.list[n] then hs.alert.show("빈 폴더입니다", 1) end
+end
+
 function obj:onClick(item, right)
-  if right and item.kind ~= "add" then
+  local empty = item.kind == "folder" and #self.keeper:roomsIn(item.id) == 0
+  if item.kind ~= "add" and (right or empty) then
     local menu = item.kind == "room" and self:roomMenu(item.id) or self:folderMenu(item.id)
     self.popup:setMenu(menu)
     self.popup:popupMenu(hs.mouse.absolutePosition())
   elseif item.kind == "room" then self:switchTo(item.id)
   elseif item.kind == "add" then self:promptFolder(); self:refresh()
-  elseif not item.expanded then
-    for i, folder in ipairs(self.keeper.state.folders.list) do
-      if folder.id == item.id then self:switchTo(self.keeper:folderTarget(i)) end
-    end
-  end
+  else self:openFolder(select(2, self.keeper:folder(item.id))) end
 end
 
 function obj:start()
@@ -153,23 +221,36 @@ function obj:start()
     hs.hotkey.new({ "ctrl", "shift" }, "tab", function() self:switchTo(self.keeper:neighbor(-1)) end),
   }
   for n = 1, 9 do
-    table.insert(self.hotkeys, hs.hotkey.new({ "ctrl" }, tostring(n), function()
-      self:switchTo(self.keeper:folderTarget(n))
+    table.insert(self.hotkeys, hs.hotkey.new({ "cmd" }, tostring(n), function()
+      self:switchTo(self.keeper:orderedRooms()[n])
+    end))
+    table.insert(self.hotkeys, hs.hotkey.new({ "ctrl", "cmd" }, tostring(n), function()
+      self:openFolder(n)
     end))
   end
 
-  -- 카카오톡이 앞에 있을 때만 주기적으로 갱신한다.
-  self.timer = hs.timer.new(0.5, function() self:refresh() end)
+  self.dragTap = hs.eventtap.new({ hs.eventtap.event.types.leftMouseDragged }, function()
+    local now = hs.timer.secondsSinceEpoch()
+    if now - (self.lastFollow or 0) > 1 / 60 then self.lastFollow = now; self:follow() end
+    return false
+  end)
+  self.timer = hs.timer.doEvery(0.5, function() self:refresh() end)
+  local function activated(app)
+    self:observe(app)
+    self.dragTap:start()
+    self:refresh()
+  end
   self.watcher = hs.application.watcher.new(function(_, event, app)
     if not app or app:bundleID() ~= WM.bundleID then return end
-    if event == hs.application.watcher.activated then self:refresh(); self.timer:start()
+    if event == hs.application.watcher.activated then activated(app)
     elseif event == hs.application.watcher.deactivated or event == hs.application.watcher.terminated then
-      self.timer:stop(); self:hide()
+      self.dragTap:stop()
+      self:setHotkeys(false)
     end
   end)
   self.watcher:start()
   local app = WM.app()
-  if app and app:isFrontmost() then self:refresh(); self.timer:start() end
+  if app and app:isFrontmost() then activated(app) end
   return self
 end
 
@@ -177,10 +258,12 @@ function obj:stop()
   if not self.timer then return self end
   self.timer:stop()
   self.watcher:stop()
+  self.dragTap:stop()
+  if self.observer then self.observer:stop(); self.observer = nil end
   for _, key in ipairs(self.hotkeys) do key:delete() end
   self.bar:delete()
   self.popup:delete()
-  self.timer = nil
+  self.timer, self.hotkeysOn, self.barID = nil, nil, nil
   return self
 end
 

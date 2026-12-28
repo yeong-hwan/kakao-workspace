@@ -136,5 +136,21 @@ test("없는 폴더나 방으로는 이동할 수 없음", function()
   eq(order(k), "a b c d")
 end)
 
+test("빈 목록들이 같은 테이블로 로드되어도 서로 섞이지 않음", function()
+  -- hs.json.read는 빈 배열을 모두 같은 테이블로 돌려준다.
+  local empty = {}
+  local k = FolderKeeper.new({
+    version = 1, agentAccess = empty,
+    folders = { list = empty, of = empty, order = empty, lastActive = empty },
+  }, function() return "f1" end)
+  k:createFolder("개인", "blue")
+  k:openRoom("a")
+  k:moveRoom("a", "f1")
+  k:activate("a")
+  eq(#k:groups(), 2)
+  eq(order(k), "a")
+  eq(k:folderTarget(1), "a")
+end)
+
 print(("%d tests, %d failed"):format(count, failed))
 os.exit(failed == 0 and 0 or 1)

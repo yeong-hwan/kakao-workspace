@@ -14,12 +14,25 @@ local function insertAt(list, value, index)
   table.insert(list, index, value)
 end
 
-function FolderKeeper.new(state, newID)
+local function copy(t)
+  local result = {}
+  for k, v in pairs(t or {}) do result[k] = v end
+  return result
+end
+
+-- hs.json.read는 빈 배열을 모두 같은 테이블로 돌려주므로 각각 복사한다.
+function FolderKeeper.new(saved, newID)
+  local folders = saved and saved.folders or {}
   return setmetatable({
-    state = state or {
+    state = {
       version = 1,
-      folders = { list = {}, of = {}, order = {}, lastActive = {} },
-      agentAccess = {},
+      folders = {
+        list = copy(folders.list),
+        of = copy(folders.of),
+        order = copy(folders.order),
+        lastActive = copy(folders.lastActive),
+      },
+      agentAccess = copy(saved and saved.agentAccess),
     },
     newID = newID or function() return hs.host.uuid() end,
     active = nil,
@@ -60,6 +73,11 @@ function FolderKeeper:orderedRooms()
     for _, roomID in ipairs(group.rooms) do rooms[#rooms + 1] = roomID end
   end
   return rooms
+end
+
+function FolderKeeper:roomsIn(folderID)
+  local _, index = self:folder(folderID)
+  return self:groups()[index + 1].rooms
 end
 
 function FolderKeeper:createFolder(name, color)

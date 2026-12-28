@@ -47,7 +47,8 @@ end
 function TabBar.new(onClick)
   local self = setmetatable({ onClick = onClick, items = {} }, TabBar)
   self.canvas = hs.canvas.new({ x = 0, y = 0, w = 100, h = TabBar.height })
-  self.canvas:level(hs.canvas.windowLevels.floating)
+  self.canvas:level(hs.canvas.windowLevels.normal)
+  self.canvas:behavior("moveToActiveSpace")
   self.canvas:clickActivating(false)
   self.canvas:canvasMouseEvents(true, false, false, false)
   self.canvas:mouseCallback(function(_, _, _, x)
@@ -63,7 +64,7 @@ function TabBar.new(onClick)
   return self
 end
 
-function TabBar:draw(items, frame)
+function TabBar:draw(items)
   self.items = items
   local h = TabBar.height
   local elements = { {
@@ -89,11 +90,28 @@ function TabBar:draw(items, frame)
       }),
     }
   end
-  self.canvas:frame(frame)
   self.canvas:replaceElements(elements)
 end
 
-function TabBar:show() self.canvas:show() end
+function TabBar:setFrame(frame) self.canvas:frame(frame) end
+function TabBar:isShowing() return self.canvas:isShowing() end
+
+-- 다시 띄우면 다른 앱이 활성 상태여도 맨 앞에 놓인다.
+function TabBar:raise()
+  self.canvas:hide()
+  self.canvas:show()
+end
+
+function TabBar:windowID()
+  local f, pid = self.canvas:frame(), hs.processInfo.processID
+  for _, w in ipairs(hs.window.list(false) or {}) do
+    local b = w.kCGWindowBounds
+    if w.kCGWindowOwnerPID == pid and b.Height == f.h and b.X == f.x and b.Y == f.y then
+      return w.kCGWindowNumber
+    end
+  end
+end
+
 function TabBar:hide() self.canvas:hide() end
 function TabBar:delete() self.canvas:delete() end
 
