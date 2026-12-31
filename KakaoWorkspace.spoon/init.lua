@@ -22,7 +22,7 @@ function obj:sync()
   for _, id in ipairs(self.keeper:orderedRooms()) do
     if not visible[id] and WM.isClosed(app, id) then
       self.keeper:closeRoom(id)
-      self.windows[id], self.titles[id] = nil, nil
+      self.windows[id], self.titles[id], self.unread[id] = nil, nil, nil
       changed = true
     end
   end
@@ -52,7 +52,7 @@ function obj:barIsBehind(windowID)
 end
 
 function obj:moveBar(frame)
-  self.bar:setFrame({ x = frame.x, y = frame.y - TabBar.height, w = frame.w, h = TabBar.height })
+  self.bar:setFrame({ x = frame.x - TabBar.width, y = frame.y, w = TabBar.width, h = frame.h })
 end
 
 function obj:setHotkeys(enabled)
@@ -88,31 +88,62 @@ function obj:refresh()
   local id = self.keeper.active
   local win = id and visible[id]
   if not win then
-    -- 데스크탑 전환 중에는 잠시 안 보일 수 있으므로 두 번 연속일 때만 숨긴다.
-    self.missing = (self.missing or 0) + 1
+    -- 데스크탑 전환 중에는 잠시 안 보일 수 있으므로 계속 안 보일 때만 숨긴다.
+    local now = hs.timer.secondsSinceEpoch()
+    self.missingSince = self.missingSince or now
     self:setHotkeys(false)
-    if self.missing >= 2 then self:hide() end
+    if now - self.missingSince >= 0.4 then self:hide() end
     return
   end
-  self.missing = 0
+  self.missingSince = nil
   if app:isHidden() or win:isMinimized() or win:isFullScreen() then return self:hide() end
   self:setHotkeys(front and focusedID == id)
   if focusedID == id then self:unfloat(id, win) end
 
-  local f, top = win:frame(), win:screen():frame().y
-  if front and f.y < top + TabBar.height and not hs.eventtap.checkMouseButtons().left then
-    local bottom = f.y + f.h
-    f.y = top + TabBar.height
-    f.h = bottom - f.y
+  local f, screen = win:frame(), win:screen():frame()
+  if front and f.x < screen.x + TabBar.width and not hs.eventtap.checkMouseButtons().left then
+    f.x = screen.x + TabBar.width
+    f.w = math.min(f.w, screen.x + screen.w - f.x)
     win:setFrame(f, 0)
     f = win:frame()
   end
   self:moveBar(f)
   if not hs.eventtap.checkMouseButtons().left then self:alignOthers(f) end
-  self.bar:draw(TabBar.layout(self.keeper:groups(), id, self.keeper:folderOf(id), self.titles, f.w, TabBar.measure))
+  if focusedID == id then self.unread[id] = nil end -- 보고 있는 방은 읽은 것으로 본다.
+  self.bar:draw(TabBar.layout(self.keeper:groups(), id, self.keeper:folderOf(id), self.titles, self.unread, f.h))
+  self:pollUnread(app)
   if front and (not self.bar:isShowing() or self:barIsBehind(win:id())) then
     self.bar:raise()
   end
+end
+
+local SCAN_ROWS, RESCAN_SECONDS = 40, 10
+
+-- 전체 안 읽은 수가 바뀌었거나 오래됐을 때만 채팅 목록을 위에서부터 읽는다.
+-- 한 줄에 10ms쯤 걸리므로 나눠 읽는다. 새 메시지가 온 방은 위로 올라오므로 앞부분이면 충분하다.
+-- 목록에서 찾지 못한 방은 이전 상태를 유지한다.
+function obj:pollUnread(app)
+  local now = hs.timer.secondsSinceEpoch()
+  if self.scanTimer and self.scanTimer:running() or now < (self.nextPoll or 0) then return end
+  self.nextPoll = now + 1
+  local list, total = WM.chatList(app)
+  if not list or total == self.lastTotal and now - (self.lastScan or 0) < RESCAN_SECONDS then return end
+  self.lastTotal, self.lastScan = total, now
+  local rows, index, waiting = list:attributeValue("AXRows") or {}, 0, {}
+  for _, id in ipairs(self.keeper:orderedRooms()) do
+    local title = self.titles[id]
+    if title then
+      waiting[title] = waiting[title] or {}
+      table.insert(waiting[title], id)
+    end
+  end
+  self.scanTimer = hs.timer.doWhile(function() return next(waiting) and index < math.min(#rows, SCAN_ROWS) end, function()
+    if hs.eventtap.checkMouseButtons().left then return end
+    index = index + 1
+    local name, unread = WM.readRow(rows[index])
+    for _, id in ipairs(name and waiting[name] or {}) do self.unread[id] = unread or nil end
+    if name then waiting[name] = nil end
+  end, 0.05)
 end
 
 -- "항상 위에 유지"가 켜진 채팅창은 다른 탭을 가리므로 끈다.
@@ -167,14 +198,30 @@ function obj:follow()
   self:alignOthers(frame, true)
 end
 
--- 창 이동과 크기 변경 알림은 앱 단위로 구독하며, 앱이 재실행되면 다시 건다.
+-- 창이 열리거나 바뀐 직후에 갱신한다. 알림 시점에는 채팅창 내용이 아직 없을 수 있어 몇 번 더 확인한다.
+function obj:refreshSoon()
+  if self.soonTimer then self.soonTimer:stop() end
+  local tries = 0
+  self.soonTimer = hs.timer.doUntil(function() return tries >= 4 end, function()
+    tries = tries + 1
+    self:refresh()
+  end, 0.08)
+  self.soonTimer:fire()
+end
+
+-- 창 열림, 전환, 이동, 크기 변경 알림은 앱 단위로 구독하며, 앱이 재실행되면 다시 건다.
 function obj:observe(app)
   if self.observer and self.observedPID == app:pid() then return end
   if self.observer then self.observer:stop() end
   self.observedPID = app:pid()
   self.observer = hs.axuielement.observer.new(app:pid())
-  self.observer:callback(function() self:follow() end)
+  self.observer:callback(function(_, _, notification)
+    if notification == "AXWindowCreated" or notification == "AXFocusedWindowChanged" then self:refreshSoon()
+    else self:follow() end
+  end)
   local el = hs.axuielement.applicationElement(app)
+  self.observer:addWatcher(el, "AXWindowCreated")
+  self.observer:addWatcher(el, "AXFocusedWindowChanged")
   self.observer:addWatcher(el, "AXWindowMoved")
   self.observer:addWatcher(el, "AXWindowResized")
   self.observer:start()
@@ -243,8 +290,8 @@ function obj:folderMenu(id)
       fn = function() self.keeper:moveRoom(active, id); self:save(); self:refresh() end },
     { title = "-" },
     { title = "이름 변경…", fn = function() self:promptFolder(folder); self:refresh() end },
-    { title = "앞으로 이동", disabled = index == 1, fn = move(index - 1) },
-    { title = "뒤로 이동", disabled = index == #self.keeper.state.folders.list, fn = move(index + 1) },
+    { title = "위로 이동", disabled = index == 1, fn = move(index - 1) },
+    { title = "아래로 이동", disabled = index == #self.keeper.state.folders.list, fn = move(index + 1) },
     { title = "-" },
     { title = "폴더 삭제 (채팅방은 미분류로)", fn = function()
       self.keeper:deleteFolder(id); self:save(); self:refresh()
@@ -259,8 +306,7 @@ function obj:openFolder(n)
 end
 
 function obj:onClick(item, right)
-  local empty = item.kind == "folder" and #self.keeper:roomsIn(item.id) == 0
-  if item.kind ~= "add" and (right or empty) then
+  if item.kind ~= "add" and right then
     local menu = item.kind == "room" and self:roomMenu(item.id) or self:folderMenu(item.id)
     self.popup:setMenu(menu)
     self.popup:popupMenu(hs.mouse.absolutePosition())
@@ -281,7 +327,7 @@ end
 function obj:start()
   if self.timer then return self end
   self.windows, self.titles, self.unfloated, self.isNew = {}, {}, {}, {}
-  self.visible, self.aligned = {}, {}
+  self.visible, self.aligned, self.unread = {}, {}, {}
   local saved = hs.fs.attributes(STATE_FILE) and hs.json.read(STATE_FILE)
   self.keeper = FolderKeeper.new(saved)
   self.bar = TabBar.new(function(item, right) self:onClick(item, right) end,
@@ -342,11 +388,14 @@ function obj:stop()
   self.watcher:stop()
   self.dragTap:stop()
   self.folderKeys:stop()
+  if self.scanTimer then self.scanTimer:stop() end
+  if self.soonTimer then self.soonTimer:stop() end
   if self.observer then self.observer:stop(); self.observer = nil end
   for _, key in ipairs(self.hotkeys) do key:delete() end
   self.bar:delete()
   self.popup:delete()
   self.timer, self.hotkeysOn, self.barID = nil, nil, nil
+  self.lastTotal, self.lastScan, self.nextPoll = nil, nil, nil
   return self
 end
 

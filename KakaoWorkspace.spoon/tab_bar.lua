@@ -1,94 +1,91 @@
--- 상단 탭 바. layout은 순수 함수이고 나머지는 hs.canvas로 그린다.
-local TabBar = { height = 36 }
+-- 채팅창 왼쪽의 사이드 탭. layout은 순수 함수이고 나머지는 hs.canvas로 그린다.
+local TabBar = { width = 170 }
 TabBar.__index = TabBar
 
--- 크기, 색, 접힘 규칙은 Herdr의 상단 탭바를 따른다.
-local ITEM_HEIGHT, PLUS_WIDTH, MAX_LABEL, MIN_TAB = 21, 28, 170, 34
-local TAB_PADDING, CHIP_PADDING, SECTION_GAP = 7, 8, 8
-TabBar.theme = { background = "#262427", active = "#1A181B", text = "#FCFCFA", muted = "#8B888F", raised = "#4A474D" }
+local ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, PADDING, LIGHT = 28, 21, 8, 12, 8, 8
+TabBar.theme = { background = "#262427", active = "#1A181B", text = "#FCFCFA", muted = "#8B888F", raised = "#4A474D",
+  unread = "#FF5F57" }
 TabBar.colors = {
   red = "#FF7272", orange = "#E8915A", yellow = "#EDB23E", lime = "#B5C95A", cyan = "#78BCE4",
   blue = "#3AB0E0", purple = "#A093E2", pink = "#E07BA8", slate = "#7D8FB3",
 }
 TabBar.colorOrder = { "red", "orange", "yellow", "lime", "cyan", "blue", "purple", "pink", "slate" }
 
--- 미분류 방과 활성 폴더의 방만 펼치고, 나머지 폴더는 방 개수를 담은 이름표로 접는다.
--- measure(kind, text)는 글자 폭을 돌려준다.
--- 두 번째 반환값은 펼친 폴더의 이름표부터 마지막 탭까지 감싸는 바탕이다.
-function TabBar.layout(groups, active, activeFolder, titles, width, measure)
-  local items, tabWidths, x, ground = {}, 0, 4, nil
-  local function add(item, gap)
-    x = x + gap
-    item.gap = gap
-    items[#items + 1] = item
-    x = x + item.w
-  end
-  for _, group in ipairs(groups) do
-    local folder = group.folder
-    local expanded = not folder or folder.id == activeFolder
-    if folder then
-      local label = expanded and folder.name or ("%s %d"):format(folder.name, #group.rooms)
-      add({ kind = "folder", id = folder.id, color = folder.color, expanded = expanded, label = label,
-        w = math.min(150, measure("folder", label) + CHIP_PADDING * 2) }, #items == 0 and 2 or SECTION_GAP)
+-- 모든 폴더를 펼치고, 높이가 모자라면 활성 폴더만 남기고 접는다. 그래도 넘치면 탭 높이를 줄인다.
+-- 두 번째 반환값은 펼친 폴더마다 이름표부터 마지막 탭까지 감싸는 바탕이다.
+function TabBar.layout(groups, active, activeFolder, titles, unread, height)
+  local function build(collapse, roomHeight)
+    local items, grounds, y = {}, {}, MARGIN
+    local function add(item, gap, h)
+      item.y, item.h = y + (#items > 0 and gap or 0), h
+      items[#items + 1] = item
+      y = item.y + h
     end
-    if expanded then
-      for _, roomID in ipairs(group.rooms) do
-        local label = titles[roomID] or "…"
-        add({ kind = "room", id = roomID, label = label, active = roomID == active, folder = folder and folder.id,
-          w = math.min(MAX_LABEL, measure("room", label)) + TAB_PADDING * 2 }, 4)
-        tabWidths = tabWidths + items[#items].w
+    for _, group in ipairs(groups) do
+      local folder, ground = group.folder, nil
+      local expanded = not folder or not collapse or folder.id == activeFolder
+      if folder then
+        local item = { kind = "folder", id = folder.id, color = folder.color, expanded = expanded,
+          label = expanded and folder.name or ("%s %d"):format(folder.name, #group.rooms) }
+        add(item, SECTION_GAP, FOLDER_HEIGHT)
+        if expanded then
+          ground = { y = item.y - 4, color = folder.color }
+          grounds[#grounds + 1] = ground
+        else
+          for _, roomID in ipairs(group.rooms) do item.unread = item.unread or unread[roomID] end
+        end
       end
+      if expanded then
+        for _, roomID in ipairs(group.rooms) do
+          add({ kind = "room", id = roomID, label = titles[roomID] or "…", active = roomID == active,
+            unread = unread[roomID], folder = folder and folder.id }, 2, roomHeight)
+        end
+      end
+      if ground then ground.h = y + 4 - ground.y end
     end
+    add({ kind = "add", id = "add", label = "+" }, SECTION_GAP, FOLDER_HEIGHT)
+    return items, grounds, y + MARGIN - height
   end
-  add({ kind = "add", id = "add", label = "+", w = PLUS_WIDTH }, 4)
 
-  -- 넘치면 채팅방 탭만 같은 비율로 줄인다.
-  local over = x + 4 - width
-  local scale = over > 0 and tabWidths > 0 and math.max(0, (tabWidths - over) / tabWidths) or 1
-  x = 4
-  for _, item in ipairs(items) do
-    x = x + item.gap
-    item.x = x
-    if item.kind == "room" then item.w = math.max(scale < 1 and 0 or MIN_TAB, item.w * scale) end
-    x = x + item.w
-    if item.kind == "folder" and item.expanded then
-      ground = { x = item.x - 4, w = item.w + 8, color = item.color }
-    elseif ground and item.folder == activeFolder and item.kind == "room" then
-      ground.w = x + 4 - ground.x
-    end
+  local items, grounds, over = build(false, ROOM_HEIGHT)
+  if over > 0 then items, grounds, over = build(true, ROOM_HEIGHT) end
+  if over > 0 then
+    local rooms = 0
+    for _, item in ipairs(items) do if item.kind == "room" then rooms = rooms + 1 end end
+    if rooms > 0 then items, grounds = build(true, math.max(0, ROOM_HEIGHT - over / rooms)) end
   end
-  return items, ground
+  return items, grounds
 end
 
--- roomID를 x에 놓았을 때의 폴더와 순서. index는 자신을 뺀 위치이고 nil이면 맨 뒤다.
--- 바꿀 것이 없으면 nil을 돌려준다. chip은 강조할 폴더, lineX는 삽입 표시선 위치다.
-function TabBar.dropTarget(items, roomID, x)
+-- roomID를 y에 놓았을 때의 폴더와 순서. index는 자신을 뺀 위치이고 nil이면 맨 뒤다.
+-- 바꿀 것이 없으면 nil을 돌려준다. chip은 강조할 폴더, lineY는 삽입 표시선 위치다.
+function TabBar.dropTarget(items, roomID, y)
   local dragged, hit
   for _, item in ipairs(items) do
     if item.id == roomID then dragged = item end
-    if not hit and item.kind ~= "add" and x < item.x + item.w + 2 then hit = item end
+    if not hit and item.kind ~= "add" and y < item.y + item.h + 1 then hit = item end
   end
   if not dragged or hit == dragged then return nil end
   if not hit then
     if not dragged.folder then return nil end
-    local lineX = 4
+    local lineY = MARGIN / 2
     for _, item in ipairs(items) do
-      if item.kind == "room" and not item.folder then lineX = item.x + item.w + 2 end
+      if item.kind == "room" and not item.folder then lineY = item.y + item.h + 1 end
     end
-    return { lineX = lineX }
+    return { lineY = lineY }
   end
   if hit.kind == "folder" then
     if not hit.expanded then return { folder = hit.id, chip = hit.id } end
-    return { folder = hit.id, index = 1, lineX = hit.x + hit.w + 2 }
+    return { folder = hit.id, index = 1, lineY = hit.y + hit.h + 1 }
   end
   local index = 1
   for _, item in ipairs(items) do
-    if item.kind == "room" and item.folder == hit.folder and item ~= dragged and item.x + item.w / 2 < x then
+    if item.kind == "room" and item.folder == hit.folder and item ~= dragged and item.y + item.h / 2 < y then
       index = index + 1
     end
   end
-  local after = x > hit.x + hit.w / 2
-  return { folder = hit.folder, index = index, lineX = after and hit.x + hit.w + 2 or hit.x - 2 }
+  local after = y > hit.y + hit.h / 2
+  return { folder = hit.folder, index = index, lineY = after and hit.y + hit.h + 1 or hit.y - 1 }
 end
 
 local FONTS = { folder = { name = ".AppleSystemUIFontDemi", size = 10.5 },
@@ -96,28 +93,23 @@ local FONTS = { folder = { name = ".AppleSystemUIFontDemi", size = 10.5 },
 
 local function styled(kind, text, color, alpha)
   return hs.styledtext.new(text, { font = FONTS[kind], color = { hex = color, alpha = alpha or 1 },
-    paragraphStyle = { alignment = "center", lineBreak = "truncateTail" } })
-end
-
-function TabBar.measure(kind, text)
-  return math.ceil(hs.drawing.getTextDrawingSize(styled(kind, text, "#FFFFFF")).w) + 1
+    paragraphStyle = { alignment = kind == "add" and "center" or "left", lineBreak = "truncateTail" } })
 end
 
 local DRAG_THRESHOLD = 4
 
 function TabBar.new(onClick, onDrop)
   local self = setmetatable({ onClick = onClick, onDrop = onDrop, items = {} }, TabBar)
-  self.canvas = hs.canvas.new({ x = 0, y = 0, w = 100, h = TabBar.height })
+  self.canvas = hs.canvas.new({ x = 0, y = 0, w = TabBar.width, h = 100 })
   self.canvas:level(hs.canvas.windowLevels.normal)
   self.canvas:behavior("moveToActiveSpace")
   self.canvas:clickActivating(false)
   self.canvas:canvasMouseEvents(true, false, false, false)
-  self.canvas:mouseCallback(function(_, _, _, x)
-    local buttons = hs.eventtap.checkMouseButtons()
+  self.canvas:mouseCallback(function(_, _, _, _, y)
     for _, item in ipairs(self.items) do
-      if x >= item.x and x <= item.x + item.w then
-        if buttons.right then self:later(function() self.onClick(item, true) end)
-        else self:press(item, x) end
+      if y >= item.y and y <= item.y + item.h then
+        if self.rightClick then self:later(function() self.onClick(item, true) end)
+        else self:press(item, y) end
         return
       end
     end
@@ -126,9 +118,15 @@ function TabBar.new(onClick, onDrop)
   local types = hs.eventtap.event.types
   self.tap = hs.eventtap.new({ types.leftMouseDragged, types.leftMouseUp }, function(event)
     if event:getType() == types.leftMouseUp then self:release()
-    else self:dragTo(event:location().x - self.canvas:frame().x) end
+    else self:dragTo(event:location().y - self.canvas:frame().y) end
     return false
   end)
+  -- 캔버스 콜백은 어느 버튼인지 알려주지 않고, 빠른 우클릭은 콜백 시점에 이미 떼어져 있다.
+  -- 그래서 누르는 순간의 이벤트로 기억해 둔다.
+  self.clickTap = hs.eventtap.new({ types.leftMouseDown, types.rightMouseDown }, function(event)
+    self.rightClick = event:getType() == types.rightMouseDown or event:getFlags().ctrl == true
+    return false
+  end):start()
   return self
 end
 
@@ -136,17 +134,17 @@ end
 -- 타이머를 붙잡아 두지 않으면 실행 전에 GC되어 클릭이 사라질 수 있다.
 function TabBar:later(fn) self.pending = hs.timer.doAfter(0, fn) end
 
-function TabBar:press(item, x)
-  self.drag = { item = item, startX = x, x = x, moved = false }
+function TabBar:press(item, y)
+  self.drag = { item = item, startY = y, y = y, moved = false }
   self.tap:start()
   self:checkRelease()
 end
 
-function TabBar:dragTo(x)
+function TabBar:dragTo(y)
   local drag = self.drag
   if not drag or drag.item.kind ~= "room" then return end
-  if not drag.moved and math.abs(x - drag.startX) < DRAG_THRESHOLD then return end
-  drag.moved, drag.x = true, x
+  if not drag.moved and math.abs(y - drag.startY) < DRAG_THRESHOLD then return end
+  drag.moved, drag.y = true, y
   self:render()
 end
 
@@ -156,7 +154,7 @@ function TabBar:release()
   self.drag = nil
   self.tap:stop()
   if not drag.moved then return self:later(function() self.onClick(drag.item, false) end) end
-  local target = TabBar.dropTarget(self.items, drag.item.id, drag.x)
+  local target = TabBar.dropTarget(self.items, drag.item.id, drag.y)
   self:later(function()
     self:render()
     if target then self.onDrop(drag.item.id, target) end
@@ -168,54 +166,63 @@ function TabBar:checkRelease()
   if self.drag and not hs.eventtap.checkMouseButtons().left then self:release() end
 end
 
-function TabBar:draw(items, ground)
-  self.items, self.ground = items, ground
+function TabBar:draw(items, grounds)
+  self.items, self.grounds = items, grounds
   self:render()
 end
 
 function TabBar:render()
-  local items, ground = self.items, self.ground
+  local items = self.items
   local drag = self.drag and self.drag.moved and self.drag
-  local target = drag and TabBar.dropTarget(items, drag.item.id, drag.x)
-  local theme, h = TabBar.theme, TabBar.height
-  local top = (h - ITEM_HEIGHT) / 2
-  local function box(x, y, w, height, radius, color, alpha)
-    return { type = "rectangle", action = "fill", frame = { x = x, y = y, w = w, h = height },
+  local target = drag and TabBar.dropTarget(items, drag.item.id, drag.y)
+  local theme, left, width = TabBar.theme, MARGIN, TabBar.width - MARGIN * 2
+  local function box(x, y, w, h, radius, color, alpha)
+    return { type = "rectangle", action = "fill", frame = { x = x, y = y, w = w, h = h },
       roundedRectRadii = { xRadius = radius, yRadius = radius }, fillColor = { hex = color, alpha = alpha or 1 } }
   end
   local elements = { { type = "rectangle", action = "fill", fillColor = { hex = theme.background },
     roundedRectRadii = { xRadius = 9, yRadius = 9 } } }
-  if ground then
-    elements[#elements + 1] = box(ground.x, 3, ground.w, h - 6, 9, TabBar.colors[ground.color] or TabBar.colors.slate, 0.15)
+  for _, ground in ipairs(self.grounds) do
+    elements[#elements + 1] = box(left - 4, ground.y, width + 8, ground.h, 9,
+      TabBar.colors[ground.color] or TabBar.colors.slate, 0.15)
   end
-  local function drawItem(item, x, ghost)
-    local ink, padding = theme.muted, 0
+  local function drawItem(item, y, ghost)
+    local ink = item.unread and theme.text or theme.muted
     local alpha = ghost and 0.55 or drag and item.id == drag.item.id and 0.3 or 1
     if item.kind == "folder" then
-      ink, padding = theme.background, CHIP_PADDING
+      ink = theme.background
       if target and target.chip == item.id then
-        elements[#elements + 1] = box(x - 3, top - 3, item.w + 6, ITEM_HEIGHT + 6, 8, theme.text)
+        elements[#elements + 1] = box(left - 3, y - 3, width + 6, item.h + 6, 8, theme.text)
       end
-      elements[#elements + 1] = box(x, top, item.w, ITEM_HEIGHT, 6, TabBar.colors[item.color] or TabBar.colors.slate)
-    elseif item.kind == "room" then
-      padding = TAB_PADDING
-      if item.active or ghost then
-        ink = theme.text
-        elements[#elements + 1] = box(x, top, item.w, ITEM_HEIGHT, 7, ghost and theme.raised or theme.active, alpha)
-      end
+      elements[#elements + 1] = box(left, y, width, item.h, 6, TabBar.colors[item.color] or TabBar.colors.slate)
+    elseif item.active or ghost then
+      ink = theme.text
+      elements[#elements + 1] = box(left, y, width, item.h, 7, ghost and theme.raised or theme.active, alpha)
     end
     local text = styled(item.kind, item.label, ink, ghost and 1 or alpha)
     local textHeight = hs.drawing.getTextDrawingSize(text).h
+    local lightSpace = item.unread and LIGHT + 6 or 0
     elements[#elements + 1] = { type = "text", text = text, action = "fill",
-      frame = { x = x + padding - 1, y = (h - textHeight) / 2, w = math.max(0, item.w - padding * 2 + 2), h = textHeight } }
+      frame = { x = left + PADDING, y = y + (item.h - textHeight) / 2, w = width - PADDING * 2 - lightSpace, h = textHeight } }
+    if item.unread then
+      if item.kind == "folder" then -- 폴더 색에 묻히지 않도록 어두운 테두리를 두른다.
+        local size = LIGHT + 5
+        elements[#elements + 1] = box(left + width - PADDING - LIGHT / 2 - size / 2, y + (item.h - size) / 2,
+          size, size, size / 2, theme.background)
+      end
+      elements[#elements + 1] = { type = "circle", action = "fill", radius = LIGHT / 2,
+        center = { x = left + width - PADDING - LIGHT / 2, y = y + item.h / 2 },
+        fillColor = { hex = theme.unread, alpha = alpha }, withShadow = true,
+        shadow = { blurRadius = 6, color = { hex = theme.unread }, offset = { w = 0, h = 0 } } }
+    end
   end
-  for _, item in ipairs(items) do drawItem(item, item.x) end
-  if target and target.lineX then
-    elements[#elements + 1] = box(target.lineX - 1, 5, 2, h - 10, 1, theme.text)
+  for _, item in ipairs(items) do drawItem(item, item.y) end
+  if target and target.lineY then
+    elements[#elements + 1] = box(left, target.lineY - 1, width, 2, 1, theme.text)
   end
   if drag then
-    local x = drag.item.x + drag.x - drag.startX
-    drawItem(drag.item, math.max(0, math.min(self.canvas:frame().w - drag.item.w, x)), true)
+    local y = drag.item.y + drag.y - drag.startY
+    drawItem(drag.item, math.max(0, math.min(self.canvas:frame().h - drag.item.h, y)), true)
   end
   self.canvas:replaceElements(elements)
 end
@@ -242,6 +249,7 @@ end
 function TabBar:hide() self.canvas:hide() end
 function TabBar:delete()
   self.tap:stop()
+  self.clickTap:stop()
   self.canvas:delete()
 end
 

@@ -78,6 +78,38 @@ local function clickButton(win, identifier)
   return button, function() hs.mouse.absolutePosition(mouse) end
 end
 
+-- 메인 창 채팅 목록의 표와 전체 안 읽은 수. 읽을 수 없으면 nil.
+-- 다른 Space로 가면 창 목록에서 빠지므로 찾은 메인 창을 기억해 둔다.
+function M.chatList(app)
+  local function isMain(el) return el:attributeValue("AXIdentifier") == "Main Window" end
+  if not (M.main and isMain(M.main)) then
+    M.main = nil
+    for _, el in ipairs(hs.axuielement.applicationElement(app):attributeValue("AXWindows") or {}) do
+      if isMain(el) then M.main = el end
+    end
+  end
+  local list, total
+  for _, c in ipairs(M.main and M.main:attributeValue("AXChildren") or {}) do
+    if c:attributeValue("AXIdentifier") == "_NS:171" then total = c:attributeValue("AXValue")
+    elseif not list and c:attributeValue("AXRole") == "AXScrollArea" then list = child(c, "AXTable") end
+  end
+  return list, total
+end
+
+-- 목록 한 줄의 방 이름과 안 읽음 여부(26.11.0). 메시지 미리보기는 읽지 않는다.
+-- 시각 표시가 없으면 채팅방이 아니라 친구 목록 등으로 보고 nil을 돌려준다.
+function M.readRow(row)
+  local cell = (row:attributeValue("AXChildren") or {})[1]
+  local name, hasTime, unread = nil, false, false
+  for _, c in ipairs(cell and cell:attributeValue("AXChildren") or {}) do
+    local id = c:attributeValue("AXIdentifier")
+    if id == "_NS:40" then name = c:attributeValue("AXValue")
+    elseif id == "_NS:69" then hasTime = true
+    elseif id == "_NS:138" then unread = true end
+  end
+  if hasTime then return name, unread end
+end
+
 -- 메인 창의 채팅 목록을 앞으로 가져온다.
 function M.showChatList(app)
   for _, win in ipairs(app:allWindows()) do
