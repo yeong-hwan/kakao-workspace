@@ -34,6 +34,7 @@ function FolderKeeper.new(saved, newID)
       },
       agentAccess = copy(saved and saved.agentAccess),
       theme = saved and saved.theme,
+      width = saved and saved.width,
     },
     newID = newID or function() return hs.host.uuid() end,
     active = nil,

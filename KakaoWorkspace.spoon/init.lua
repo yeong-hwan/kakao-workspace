@@ -67,6 +67,35 @@ function obj:moveBar(frame)
   self.bar:setFrame({ x = frame.x - TabBar.width, y = frame.y, w = TabBar.width, h = frame.h })
 end
 
+function obj:drawBar(height)
+  local id = self.keeper.active
+  self.bar:draw(TabBar.layout(self.keeper:groups(), id, self.keeper:folderOf(id), self.titles, self.unread, height))
+end
+
+-- 왼쪽 가장자리는 탭 바만 넓히고, 오른쪽 가장자리는 채팅창과의 경계를 옮긴다.
+function obj:onResize(edge, width)
+  if not width then
+    self.resizeFrom = nil
+    self.keeper.state.width = TabBar.width
+    self:save()
+    return self:refresh()
+  end
+  local win = self.visible[self.keeper.active]
+  if not win then return end
+  local f = win:frame()
+  -- 채팅창의 최소 폭에 걸려도 어긋나지 않도록 처음 위치를 기준으로 계산한다.
+  self.resizeFrom = self.resizeFrom or { left = f.x - TabBar.width, right = f.x + f.w }
+  TabBar.width = width
+  if edge == "right" then
+    f.x = self.resizeFrom.left + width
+    f.w = self.resizeFrom.right - f.x
+    win:setFrame(f, 0)
+    f = win:frame()
+  end
+  self:moveBar(f)
+  self:drawBar(f.h)
+end
+
 function obj:setHotkeys(enabled)
   if self.hotkeysOn == enabled then return end
   self.hotkeysOn = enabled
@@ -122,7 +151,7 @@ function obj:refresh()
   self:moveBar(f)
   if not hs.eventtap.checkMouseButtons().left then self:alignOthers(f) end
   if focusedID == id then self.unread[id] = nil end -- 보고 있는 방은 읽은 것으로 본다.
-  self.bar:draw(TabBar.layout(self.keeper:groups(), id, self.keeper:folderOf(id), self.titles, self.unread, f.h))
+  self:drawBar(f.h)
   self:pollUnread(app)
   if front and (not self.bar:isShowing() or self:barIsBehind(win:id())) then
     self.bar:raise()
@@ -391,8 +420,10 @@ function obj:start()
   local saved = hs.fs.attributes(STATE_FILE) and hs.json.read(STATE_FILE)
   self.keeper = FolderKeeper.new(saved)
   TabBar.mode = self.keeper.state.theme == "light" and "light" or "dark"
+  TabBar.width = self.keeper.state.width or TabBar.width
   self.bar = TabBar.new(function(item, right) self:onClick(item, right) end,
-    function(id, target) self:onDrop(id, target) end)
+    function(id, target) self:onDrop(id, target) end,
+    function(edge, width) self:onResize(edge, width) end)
   self.popup = hs.menubar.new(false)
 
   self.hotkeys = {

@@ -1,11 +1,11 @@
 -- 채팅창 왼쪽의 사이드 탭. layout은 순수 함수이고 나머지는 hs.canvas로 그린다.
-local TabBar = { width = 170 }
+local TabBar = { width = 170, minWidth = 130, maxWidth = 420 }
 TabBar.__index = TabBar
 
 -- Herdr 사이드바와 같은 모양: 머리줄(제목, 새 폴더, 새 채팅), 폴더 색 글씨와 가는 선으로 된 폴더 제목,
--- 폴더 안 방 왼쪽의 폴더 색 띠, 방마다 폴더 안 번호.
+-- 폴더 안 방 왼쪽의 폴더 색 띠.
 local HEADER, ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, INDENT, PADDING, LIGHT = 26, 24, 22, 8, 10, 12, 8, 7
-local TOGGLE = 52
+local TOGGLE, EDGE = 52, 6
 TabBar.themes = {
   dark = { background = "#262427", text = "#FCFCFA", muted = "#A9A6AD", dim = "#6E6A72", line = "#3A373D",
     raised = "#4A474D", knob = "#5A565F", unread = "#FF5F57" },
@@ -53,8 +53,8 @@ function TabBar.layout(groups, active, activeFolder, titles, unread, height)
         end
       end
       if expanded then
-        for n, roomID in ipairs(group.rooms) do
-          add({ kind = "room", id = roomID, label = titles[roomID] or "…", active = roomID == active, number = n,
+        for _, roomID in ipairs(group.rooms) do
+          add({ kind = "room", id = roomID, label = titles[roomID] or "…", active = roomID == active,
             unread = unread[roomID], folder = folder and folder.id }, 0, roomHeight)
         end
       end
@@ -108,8 +108,7 @@ function TabBar.dropTarget(items, roomID, y)
 end
 
 local FONTS = { folder = { name = ".AppleSystemUIFontDemi", size = 10.5 },
-  room = { name = ".AppleSystemUIFont", size = 12.5 }, active = { name = ".AppleSystemUIFontDemi", size = 12.5 },
-  number = { name = ".AppleSystemUIFont", size = 12 }, title = { name = ".AppleSystemUIFont", size = 11.5 },
+  room = { name = ".AppleSystemUIFont", size = 12.5 }, active = { name = ".AppleSystemUIFontDemi", size = 12.5 }, title = { name = ".AppleSystemUIFont", size = 11.5 },
   theme = { name = ".AppleSystemUIFont", size = 12 } }
 
 local function styled(kind, text, color, alpha)
@@ -119,14 +118,17 @@ end
 
 local DRAG_THRESHOLD = 4
 
-function TabBar.new(onClick, onDrop)
-  local self = setmetatable({ onClick = onClick, onDrop = onDrop, items = {} }, TabBar)
+-- onResize(edge, width)는 가장자리를 끄는 동안, onResize(edge)는 놓았을 때 부른다.
+function TabBar.new(onClick, onDrop, onResize)
+  local self = setmetatable({ onClick = onClick, onDrop = onDrop, onResize = onResize, items = {} }, TabBar)
   self.canvas = hs.canvas.new({ x = 0, y = 0, w = TabBar.width, h = 100 })
   self.canvas:level(hs.canvas.windowLevels.normal)
   self.canvas:behavior("moveToActiveSpace")
   self.canvas:clickActivating(false)
   self.canvas:canvasMouseEvents(true, false, false, false)
   self.canvas:mouseCallback(function(_, _, _, x, y)
+    local edge = x <= EDGE and "left" or x >= TabBar.width - EDGE and "right"
+    if edge and not self.rightClick then return self:pressEdge(edge, self.canvas:frame().x + x) end
     for _, item in ipairs(self.items) do
       if item.kind ~= "title" and y >= item.y and y <= item.y + item.h
         and (not item.x or (x >= item.x and x <= item.x + item.w)) then
@@ -140,6 +142,7 @@ function TabBar.new(onClick, onDrop)
   local types = hs.eventtap.event.types
   self.tap = hs.eventtap.new({ types.leftMouseDragged, types.leftMouseUp }, function(event)
     if event:getType() == types.leftMouseUp then self:release()
+    elseif self.drag and self.drag.edge then self:resizeTo(event:location().x)
     else self:dragTo(event:location().y - self.canvas:frame().y) end
     return false
   end)
@@ -162,6 +165,25 @@ function TabBar:press(item, y)
   self:checkRelease()
 end
 
+function TabBar:pressEdge(edge, x)
+  self.drag = { edge = edge, startX = x, startWidth = TabBar.width }
+  self.tap:start()
+  self:checkRelease()
+end
+
+-- 끄는 이벤트가 밀리지 않도록 마지막 위치만 다음 루프에서 처리한다.
+function TabBar:resizeTo(x)
+  local drag = self.drag
+  local delta = drag.edge == "right" and x - drag.startX or drag.startX - x
+  drag.width = math.floor(math.max(TabBar.minWidth, math.min(TabBar.maxWidth, drag.startWidth + delta)))
+  if drag.waiting then return end
+  drag.waiting = true
+  self:later(function()
+    drag.waiting = false
+    if self.drag == drag then self.onResize(drag.edge, drag.width) end
+  end)
+end
+
 function TabBar:dragTo(y)
   local drag = self.drag
   if not drag or drag.item.kind ~= "room" then return end
@@ -175,6 +197,12 @@ function TabBar:release()
   if not drag then return end
   self.drag = nil
   self.tap:stop()
+  if drag.edge then
+    return self:later(function()
+      if drag.width then self.onResize(drag.edge, drag.width) end
+      self.onResize(drag.edge)
+    end)
+  end
   if not drag.moved then return self:later(function() self.onClick(drag.item, false) end) end
   local target = TabBar.dropTarget(self.items, drag.item.id, drag.y)
   self:later(function()
@@ -258,10 +286,9 @@ function TabBar:render()
       if ghost then elements[#elements + 1] = box(left, y, width, item.h, 6, theme.raised, 0.9) end
       local x = left + INDENT
       local strong = item.active or ghost
-      text(styled("number", tostring(item.number or ""), strong and theme.muted or theme.dim, alpha), x, y, 16, item.h)
       local lightSpace = item.unread and LIGHT + 8 or 0
       text(styled(strong and "active" or "room", item.label, strong and theme.text or theme.muted, alpha),
-        x + 18, y, left + width - (x + 18) - lightSpace, item.h)
+        x, y, left + width - x - lightSpace, item.h)
       if item.unread then dot(left + width - PADDING / 2 - LIGHT / 2, y + item.h / 2, alpha) end
     else -- 화면 모드 토글: 해와 달 중 현재 모드 쪽에 손잡이가 놓인다.
       local half = item.w / 2
@@ -275,6 +302,8 @@ function TabBar:render()
       end
     end
   end
+  -- 폭 조절 손잡이
+  elements[#elements + 1] = box(TabBar.width - 4, self.canvas:frame().h / 2 - 14, 2, 28, 1, theme.dim)
   for _, item in ipairs(items) do drawItem(item, item.y) end
   if target and target.lineY then
     elements[#elements + 1] = box(left, target.lineY - 1, width, 2, 1, theme.text)

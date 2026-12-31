@@ -17,7 +17,6 @@ local items, grounds = TabBar.layout(groups, "b", "f1", titles, { d = true }, 70
 assert(labels(items) == "채팅|새 폴더|+|A|개인|같은 이름|같은 이름|업무|D 🏢|dark", labels(items))
 assert(items[1].y == items[2].y and items[2].y == items[3].y and items[2].x + items[2].w <= items[3].x, "머리줄: 제목, 새 폴더, 새 채팅")
 assert(items[6].active and not items[7].active, "동명 방은 ID로 구분")
-assert(items[6].number == 1 and items[7].number == 2 and items[9].number == 1, "폴더 안 번호")
 assert(items[9].unread and not items[4].unread and not items[8].unread, "펼친 폴더는 방에만 불을 켬")
 for i = 5, #items do assert(items[i].y >= items[i - 1].y + items[i - 1].h, "겹치지 않음") end
 assert(#grounds == 2)
