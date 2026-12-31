@@ -31,7 +31,10 @@ function obj:sync()
         table.insert(self.closed, self.titles[id])
         self.keeper:remember(id, nameKey(self.titles[id]))
       end
+      local successor = id == self.keeper.active and self.keeper:successor(id)
       self.keeper:closeRoom(id)
+      -- 그 방도 함께 닫혔다면 이어지는 반복에서 다시 다음 방으로 넘어간다.
+      if successor then self.keeper:activate(successor); self.focusNext = true end
       self.windows[id], self.titles[id], self.unread[id] = nil, nil, nil
       changed = true
     end
@@ -144,9 +147,13 @@ function obj:refresh()
   local app, visible = self:sync()
   self.visible = visible
   local front = app and app:isFrontmost()
+  -- 보던 방을 닫으면 카카오톡은 메인 창을 앞으로 가져온다. 대신 다음 방을 이어서 보여준다.
+  local successor = self.focusNext and front and visible[self.keeper.active]
+  self.focusNext = nil
+  if successor then successor:focus() end
   local focused = front and app:focusedWindow()
   local focusedID = focused and focused:id() and WM.roomID(app, focused)
-  if focusedID and visible[focusedID] and self.keeper.active ~= focusedID then
+  if not successor and focusedID and visible[focusedID] and self.keeper.active ~= focusedID then
     self.keeper:activate(focusedID)
     self:save()
   end
@@ -454,7 +461,7 @@ function obj:start()
   if self.timer then return self end
   self.windows, self.titles, self.unfloated, self.isNew = {}, {}, {}, {}
   self.visible, self.aligned, self.unread, self.closed = {}, {}, {}, {}
-  self.groupFrame = nil
+  self.groupFrame, self.focusNext = nil, nil
   local saved = hs.fs.attributes(STATE_FILE) and hs.json.read(STATE_FILE)
   self.keeper = FolderKeeper.new(saved)
   TabBar.mode = self.keeper.state.theme == "light" and "light" or "dark"

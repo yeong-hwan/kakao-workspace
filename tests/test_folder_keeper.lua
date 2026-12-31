@@ -197,5 +197,15 @@ test("닫았다 다시 연 방은 기억한 폴더로, 권한은 복원하지 �
   eq(k:folderOf("d2"), nil)
 end)
 
+test("닫은 방 다음에 볼 방은 같은 폴더부터", function()
+  local k = fixture() -- 개인 b c, 업무 d, 미분류 a
+  eq(k:successor("b"), "c")
+  eq(k:successor("c"), "b")
+  eq(k:successor("d"), "a")
+  eq(k:successor("a"), "d")
+  k:closeRoom("b"); k:closeRoom("c"); k:closeRoom("d")
+  eq(k:successor("a"), nil)
+end)
+
 print(("%d tests, %d failed"):format(count, failed))
 os.exit(failed == 0 and 0 or 1)

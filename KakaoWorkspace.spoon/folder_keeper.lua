@@ -177,6 +177,17 @@ function FolderKeeper:neighbor(delta)
   return rooms[(index - 1 + delta) % #rooms + 1]
 end
 
+-- roomID를 닫으면 이어서 볼 방: 같은 폴더의 다음, 이전, 없으면 전체 순서의 다음, 이전
+function FolderKeeper:successor(roomID)
+  local rooms = self:orderedRooms()
+  local index = indexOf(rooms, roomID)
+  if not index then return nil end
+  local after, before, folderID = rooms[index + 1], rooms[index - 1], self:folderOf(roomID)
+  if after and self:folderOf(after) == folderID then return after end
+  if before and self:folderOf(before) == folderID then return before end
+  return after or before
+end
+
 -- N번째 폴더로 전환할 때 열 방
 function FolderKeeper:folderTarget(n)
   local group = self:groups()[n]
