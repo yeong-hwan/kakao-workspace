@@ -2,15 +2,16 @@
 local TabBar = { width = 170 }
 TabBar.__index = TabBar
 
-local ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, PADDING, LIGHT = 28, 21, 8, 12, 8, 8
+-- Herdr 사이드바와 같은 모양: 머리줄(제목, 새 폴더, 새 채팅), 폴더 색 글씨와 가는 선으로 된 폴더 제목,
+-- 폴더 안 방 왼쪽의 폴더 색 띠, 방마다 폴더 안 번호.
+local HEADER, ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, INDENT, PADDING, LIGHT = 26, 24, 22, 8, 10, 12, 8, 7
 TabBar.themes = {
-  dark = { background = "#262427", active = "#1A181B", text = "#FCFCFA", muted = "#8B888F", raised = "#4A474D",
-    unread = "#FF5F57", ground = 0.15 },
-  light = { background = "#F1F0F2", active = "#FFFFFF", text = "#262427", muted = "#6C6871", raised = "#D8D5DC",
-    unread = "#E5342B", ground = 0.25 },
+  dark = { background = "#262427", text = "#FCFCFA", muted = "#A9A6AD", dim = "#6E6A72", line = "#3A373D",
+    raised = "#4A474D", unread = "#FF5F57" },
+  light = { background = "#F1F0F2", text = "#262427", muted = "#55515A", dim = "#9A96A0", line = "#DAD7DE",
+    raised = "#D8D5DC", unread = "#E5342B" },
 }
 TabBar.mode = "dark"
-local CHIP_INK = "#262427"
 TabBar.colors = {
   red = "#FF7272", orange = "#E8915A", yellow = "#EDB23E", lime = "#B5C95A", cyan = "#78BCE4",
   blue = "#3AB0E0", purple = "#A093E2", pink = "#E07BA8", slate = "#7D8FB3",
@@ -20,13 +21,19 @@ TabBar.colorNames = { red = "빨강", orange = "주황", yellow = "노랑", lime
   blue = "파랑", purple = "보라", pink = "분홍", slate = "회청" }
 
 -- 모든 폴더를 펼치고, 높이가 모자라면 활성 폴더만 남기고 접는다. 그래도 넘치면 탭 높이를 줄인다.
--- 두 번째 반환값은 펼친 폴더마다 이름표부터 마지막 탭까지 감싸는 바탕이다.
+-- 두 번째 반환값은 펼친 폴더마다 첫 방부터 마지막 방까지 그리는 색 띠다.
 function TabBar.layout(groups, active, activeFolder, titles, unread, height)
   local themeY = height - MARGIN - FOLDER_HEIGHT
   local function build(collapse, roomHeight)
-    local items, grounds, y = {}, {}, MARGIN
+    local right = TabBar.width - MARGIN
+    local items = {
+      { kind = "title", id = "title", label = "채팅", y = MARGIN, h = HEADER },
+      { kind = "newFolder", id = "newFolder", label = "새 폴더", y = MARGIN, h = HEADER, x = right - HEADER * 2, w = HEADER },
+      { kind = "add", id = "add", label = "+", y = MARGIN, h = HEADER, x = right - HEADER, w = HEADER },
+    }
+    local grounds, y = {}, MARGIN + HEADER + 2
     local function add(item, gap, h)
-      item.y, item.h = y + (#items > 0 and gap or 0), h
+      item.y, item.h = y + gap, h
       items[#items + 1] = item
       y = item.y + h
     end
@@ -35,24 +42,23 @@ function TabBar.layout(groups, active, activeFolder, titles, unread, height)
       local expanded = not folder or not collapse or folder.id == activeFolder
       if folder then
         local item = { kind = "folder", id = folder.id, color = folder.color, expanded = expanded,
-          label = expanded and folder.name or ("%s %d"):format(folder.name, #group.rooms) }
+          label = folder.name, count = not expanded and #group.rooms or nil }
         add(item, SECTION_GAP, FOLDER_HEIGHT)
-        if expanded then
-          ground = { y = item.y - 4, color = folder.color }
+        if expanded and #group.rooms > 0 then
+          ground = { y = y, color = folder.color }
           grounds[#grounds + 1] = ground
-        else
+        elseif not expanded then
           for _, roomID in ipairs(group.rooms) do item.unread = item.unread or unread[roomID] end
         end
       end
       if expanded then
-        for _, roomID in ipairs(group.rooms) do
-          add({ kind = "room", id = roomID, label = titles[roomID] or "…", active = roomID == active,
-            unread = unread[roomID], folder = folder and folder.id }, 2, roomHeight)
+        for n, roomID in ipairs(group.rooms) do
+          add({ kind = "room", id = roomID, label = titles[roomID] or "…", active = roomID == active, number = n,
+            unread = unread[roomID], folder = folder and folder.id }, 0, roomHeight)
         end
       end
-      if ground then ground.h = y + 4 - ground.y end
+      if ground then ground.h = y - ground.y end
     end
-    add({ kind = "add", id = "add", label = "+" }, SECTION_GAP, FOLDER_HEIGHT)
     -- 화면 모드 전환은 맨 아래에 고정한다.
     items[#items + 1] = { kind = "theme", id = "theme", y = themeY, h = FOLDER_HEIGHT,
       label = TabBar.mode == "dark" and "☀ 라이트 모드" or "☾ 다크 모드" }
@@ -80,7 +86,7 @@ function TabBar.dropTarget(items, roomID, y)
   if not dragged or hit == dragged then return nil end
   if not hit then
     if not dragged.folder then return nil end
-    local lineY = MARGIN / 2
+    local lineY = MARGIN + HEADER + 1
     for _, item in ipairs(items) do
       if item.kind == "room" and not item.folder then lineY = item.y + item.h + 1 end
     end
@@ -101,12 +107,13 @@ function TabBar.dropTarget(items, roomID, y)
 end
 
 local FONTS = { folder = { name = ".AppleSystemUIFontDemi", size = 10.5 },
-  room = { name = ".AppleSystemUIFont", size = 12.5 }, add = { name = ".AppleSystemUIFont", size = 16 },
+  room = { name = ".AppleSystemUIFont", size = 12.5 }, active = { name = ".AppleSystemUIFontDemi", size = 12.5 },
+  number = { name = ".AppleSystemUIFont", size = 12 }, title = { name = ".AppleSystemUIFont", size = 11.5 },
   theme = { name = ".AppleSystemUIFont", size = 11.5 } }
 
 local function styled(kind, text, color, alpha)
   return hs.styledtext.new(text, { font = FONTS[kind], color = { hex = color, alpha = alpha or 1 },
-    paragraphStyle = { alignment = kind == "add" and "center" or "left", lineBreak = "truncateTail" } })
+    paragraphStyle = { alignment = "left", lineBreak = "truncateTail" } })
 end
 
 local DRAG_THRESHOLD = 4
@@ -118,9 +125,10 @@ function TabBar.new(onClick, onDrop)
   self.canvas:behavior("moveToActiveSpace")
   self.canvas:clickActivating(false)
   self.canvas:canvasMouseEvents(true, false, false, false)
-  self.canvas:mouseCallback(function(_, _, _, _, y)
+  self.canvas:mouseCallback(function(_, _, _, x, y)
     for _, item in ipairs(self.items) do
-      if y >= item.y and y <= item.y + item.h then
+      if item.kind ~= "title" and y >= item.y and y <= item.y + item.h
+        and (not item.x or (x >= item.x and x <= item.x + item.w)) then
         if self.rightClick then self:later(function() self.onClick(item, true) end)
         else self:press(item, y) end
         return
@@ -193,40 +201,69 @@ function TabBar:render()
     return { type = "rectangle", action = "fill", frame = { x = x, y = y, w = w, h = h },
       roundedRectRadii = { xRadius = radius, yRadius = radius }, fillColor = { hex = color, alpha = alpha or 1 } }
   end
+  local function line(points, color)
+    return { type = "segments", action = "stroke", coordinates = points, strokeWidth = 1.4,
+      strokeColor = { hex = color }, strokeCapStyle = "round", strokeJoinStyle = "round" }
+  end
   local elements = { { type = "rectangle", action = "fill", fillColor = { hex = theme.background },
     roundedRectRadii = { xRadius = 9, yRadius = 9 } } }
+  local function text(t, x, y, w, h)
+    local th = hs.drawing.getTextDrawingSize(t).h
+    elements[#elements + 1] = { type = "text", text = t, action = "fill", frame = { x = x, y = y + (h - th) / 2, w = w, h = th } }
+  end
+  local function dot(cx, cy, alpha)
+    elements[#elements + 1] = { type = "circle", action = "fill", radius = LIGHT / 2, center = { x = cx, y = cy },
+      fillColor = { hex = theme.unread, alpha = alpha or 1 } }
+  end
+  -- 폴더 안 방들 왼쪽의 색 띠
   for _, ground in ipairs(self.grounds) do
-    elements[#elements + 1] = box(left - 4, ground.y, width + 8, ground.h, 9,
-      TabBar.colors[ground.color] or TabBar.colors.slate, theme.ground)
+    elements[#elements + 1] = box(left + 4, ground.y, 2, ground.h, 1, TabBar.colors[ground.color] or TabBar.colors.slate)
   end
   local function drawItem(item, y, ghost)
-    local ink = item.unread and theme.text or theme.muted
-    local alpha = ghost and 0.55 or drag and item.id == drag.item.id and 0.3 or 1
-    if item.kind == "folder" then
-      ink = CHIP_INK
-      if target and target.chip == item.id then
-        elements[#elements + 1] = box(left - 3, y - 3, width + 6, item.h + 6, 8, theme.text)
+    local alpha = ghost and 1 or drag and item.id == drag.item.id and 0.3 or 1
+    if item.kind == "title" then
+      text(styled("title", item.label, theme.dim), left + 4, y, width / 2, item.h)
+    elseif item.kind == "newFolder" or item.kind == "add" then
+      local cx, cy = item.x + item.w / 2, y + item.h / 2
+      if item.kind == "add" then
+        elements[#elements + 1] = line({ { x = cx - 6, y = cy }, { x = cx + 6, y = cy } }, theme.dim)
+        elements[#elements + 1] = line({ { x = cx, y = cy - 6 }, { x = cx, y = cy + 6 } }, theme.dim)
+      else -- 겹친 층 모양(Herdr의 새 섹션 버튼)
+        local function layer(dy, closed)
+          local pts = closed and { { x = cx - 6, y = cy - 2 + dy }, { x = cx, y = cy - 5 + dy }, { x = cx + 6, y = cy - 2 + dy },
+            { x = cx, y = cy + 1 + dy }, { x = cx - 6, y = cy - 2 + dy } }
+            or { { x = cx - 6, y = cy + 1 + dy }, { x = cx, y = cy + 4 + dy }, { x = cx + 6, y = cy + 1 + dy } }
+          elements[#elements + 1] = line(pts, theme.dim)
+        end
+        layer(0, true); layer(0, false); layer(3, false)
       end
-      elements[#elements + 1] = box(left, y, width, item.h, 6, TabBar.colors[item.color] or TabBar.colors.slate)
-    elseif item.active or ghost then
-      ink = theme.text
-      elements[#elements + 1] = box(left, y, width, item.h, 7, ghost and theme.raised or theme.active, alpha)
-    end
-    local text = styled(item.kind, item.label, ink, ghost and 1 or alpha)
-    local textHeight = hs.drawing.getTextDrawingSize(text).h
-    local lightSpace = item.unread and LIGHT + 6 or 0
-    elements[#elements + 1] = { type = "text", text = text, action = "fill",
-      frame = { x = left + PADDING, y = y + (item.h - textHeight) / 2, w = width - PADDING * 2 - lightSpace, h = textHeight } }
-    if item.unread then
-      if item.kind == "folder" then -- 폴더 색에 묻히지 않도록 어두운 테두리를 두른다.
-        local size = LIGHT + 5
-        elements[#elements + 1] = box(left + width - PADDING - LIGHT / 2 - size / 2, y + (item.h - size) / 2,
-          size, size, size / 2, CHIP_INK)
+    elseif item.kind == "folder" then
+      local color = TabBar.colors[item.color] or TabBar.colors.slate
+      if target and target.chip == item.id then elements[#elements + 1] = box(left, y, width, item.h, 6, theme.raised) end
+      local name = styled("folder", item.label, color)
+      local nw = math.min(hs.drawing.getTextDrawingSize(name).w + 1, width - 40)
+      text(name, left + 4, y, nw, item.h)
+      local x = left + 4 + nw + 6
+      if item.count then
+        local count = styled("folder", tostring(item.count), theme.dim)
+        local cw = hs.drawing.getTextDrawingSize(count).w + 1
+        text(count, x, y, cw, item.h)
+        x = x + cw + 6
       end
-      elements[#elements + 1] = { type = "circle", action = "fill", radius = LIGHT / 2,
-        center = { x = left + width - PADDING - LIGHT / 2, y = y + item.h / 2 },
-        fillColor = { hex = theme.unread, alpha = alpha }, withShadow = true,
-        shadow = { blurRadius = 6, color = { hex = theme.unread }, offset = { w = 0, h = 0 } } }
+      local stop = left + width - (item.unread and LIGHT + 10 or 2)
+      if stop > x then elements[#elements + 1] = box(x, y + item.h / 2, stop - x, 1, 0, theme.line) end
+      if item.unread then dot(left + width - PADDING / 2 - LIGHT / 2, y + item.h / 2) end
+    elseif item.kind == "room" then
+      if ghost then elements[#elements + 1] = box(left, y, width, item.h, 6, theme.raised, 0.9) end
+      local x = left + INDENT
+      local strong = item.active or ghost
+      text(styled("number", tostring(item.number or ""), strong and theme.muted or theme.dim, alpha), x, y, 16, item.h)
+      local lightSpace = item.unread and LIGHT + 8 or 0
+      text(styled(strong and "active" or "room", item.label, strong and theme.text or theme.muted, alpha),
+        x + 18, y, left + width - (x + 18) - lightSpace, item.h)
+      if item.unread then dot(left + width - PADDING / 2 - LIGHT / 2, y + item.h / 2, alpha) end
+    else -- 화면 모드 전환
+      text(styled("theme", item.label, theme.dim), left + 4, y, width - 8, item.h)
     end
   end
   for _, item in ipairs(items) do drawItem(item, item.y) end

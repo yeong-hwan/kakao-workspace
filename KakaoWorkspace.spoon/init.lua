@@ -365,6 +365,7 @@ end
 
 function obj:onClick(item, right)
   if item.kind == "theme" then self:toggleTheme()
+  elseif item.kind == "newFolder" then self:promptFolder(); self:refresh()
   elseif item.kind ~= "add" and right then
     local menu = item.kind == "room" and self:roomMenu(item.id) or self:folderMenu(item.id)
     self.popup:setMenu(menu)
