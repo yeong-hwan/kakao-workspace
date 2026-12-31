@@ -7,9 +7,9 @@ TabBar.__index = TabBar
 local HEADER, ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, INDENT, PADDING, LIGHT = 26, 24, 22, 8, 10, 12, 8, 7
 local TOGGLE, GRIP, EDGE = 52, 44, 14
 TabBar.themes = {
-  dark = { background = "#1A181B", active = "#343138", text = "#FFFFFF", muted = "#99969D", dim = "#6E6A72", line = "#343138",
+  dark = { background = "#1A181B", text = "#FFFFFF", muted = "#8E8B93", dim = "#6E6A72", line = "#343138",
     raised = "#4A474D", knob = "#5A565F", unread = "#FF5F57" },
-  light = { background = "#F1F0F2", active = "#FFFFFF", text = "#000000", muted = "#6A666F", dim = "#9A96A0", line = "#DAD7DE",
+  light = { background = "#F1F0F2", text = "#000000", muted = "#77737C", dim = "#9A96A0", line = "#DAD7DE",
     raised = "#D8D5DC", knob = "#FFFFFF", unread = "#E5342B" },
 }
 TabBar.mode = "dark"
@@ -113,8 +113,8 @@ function TabBar.dropTarget(items, roomID, y)
   return { folder = hit.folder, index = index, lineY = after and hit.y + hit.h + 1 or hit.y - 1 }
 end
 
-local FONTS = { folder = { name = ".AppleSystemUIFontMedium", size = 11 },
-  room = { name = ".AppleSystemUIFont", size = 12.5 }, active = { name = ".AppleSystemUIFontMedium", size = 12.5 }, title = { name = ".AppleSystemUIFont", size = 11.5 },
+local FONTS = { folder = { name = ".AppleSystemUIFont", size = 11 },
+  room = { name = ".AppleSystemUIFontLight", size = 12.5 }, active = { name = ".AppleSystemUIFont", size = 12.5 }, title = { name = ".AppleSystemUIFont", size = 11.5 },
   theme = { name = ".AppleSystemUIFont", size = 12 } }
 
 local function styled(kind, text, color, alpha)
@@ -315,10 +315,7 @@ function TabBar:render()
       if stop > x then elements[#elements + 1] = box(x, y + item.h / 2, stop - x, 1, 0, theme.line) end
       if item.unread then dot(left + width - PADDING / 2 - LIGHT / 2, y + item.h / 2) end
     elseif item.kind == "room" then
-      if ghost then elements[#elements + 1] = box(left, y, width, item.h, 6, theme.raised, 0.9)
-      elseif item.active then
-        elements[#elements + 1] = box(left + INDENT - 5, y + 1, width - INDENT + 5, item.h - 2, 6, theme.active, alpha)
-      end
+      if ghost then elements[#elements + 1] = box(left, y, width, item.h, 6, theme.raised, 0.9) end
       local x = left + INDENT
       local strong = item.active or ghost
       local lightSpace = item.unread and LIGHT + 8 or 0
