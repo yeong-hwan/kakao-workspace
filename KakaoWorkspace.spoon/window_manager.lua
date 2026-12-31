@@ -7,19 +7,22 @@ local function child(el, role)
   end
 end
 
--- 채팅창은 메시지 표와 편집 가능한 입력창을 직속 스크롤 영역에 하나씩 가진다.
+local MENU_BUTTON = "_NS:83" -- KakaoTalk 26.11.0. 바로 옆에 통화 버튼이 있다.
+
+-- 채팅창은 직속 스크롤 영역에 메시지 표가 있고, 편집 가능한 입력창이나 채팅 메뉴 버튼을 가진다.
+-- 알림톡처럼 받기만 하는 방에는 입력창이 없다.
 function M.isChat(el)
   if el:attributeValue("AXSubrole") ~= "AXStandardWindow" then return false end
   if el:attributeValue("AXIdentifier") == "Main Window" then return false end
-  local hasTable, hasInput = false, false
-  for _, area in ipairs(el:attributeValue("AXChildren") or {}) do
-    if area:attributeValue("AXRole") == "AXScrollArea" then
-      if child(area, "AXTable") then hasTable = true end
-      local input = child(area, "AXTextArea")
+  local hasTable, hasInput, hasMenu = false, false, false
+  for _, c in ipairs(el:attributeValue("AXChildren") or {}) do
+    if c:attributeValue("AXRole") == "AXScrollArea" then
+      if child(c, "AXTable") then hasTable = true end
+      local input = child(c, "AXTextArea")
       if input and input:isAttributeSettable("AXValue") then hasInput = true end
-    end
+    elseif c:attributeValue("AXIdentifier") == MENU_BUTTON then hasMenu = true end
   end
-  return hasTable and hasInput
+  return hasTable and (hasInput or hasMenu)
 end
 
 function M.app() return hs.application.get(M.bundleID) end
@@ -59,8 +62,6 @@ M.FLOAT_TOGGLE = {
   "항상 위에 유지", "Float on top", "最前面に表示",
   "항상 위에 두기 해제", "Remove from top", "最前面表示を解除",
 }
-
-local MENU_BUTTON = "_NS:83" -- KakaoTalk 26.11.0. 바로 옆에 통화 버튼이 있다.
 
 -- AX로 누를 수 없는 버튼을 클릭한다. 그 자리에 실제로 그 버튼이 있을 때만 누른다.
 local function clickButton(win, identifier)
@@ -110,20 +111,72 @@ function M.readRow(row)
   if hasTime then return name, unread end
 end
 
--- 메인 창의 채팅 목록을 앞으로 가져온다.
-function M.showChatList(app)
+-- 메인 창의 채팅 목록을 앞으로 가져온 뒤 done을 부른다.
+function M.showChatList(app, done)
   for _, win in ipairs(app:allWindows()) do
     if hs.axuielement.windowElement(win):attributeValue("AXIdentifier") == "Main Window" then
       if win:isMinimized() then win:unminimize() end
       win:focus()
       M.listTimer = hs.timer.doAfter(0.3, function()
         local _, restoreMouse = clickButton(win, "chatrooms")
-        if restoreMouse then M.listTimer = hs.timer.doAfter(0.05, restoreMouse) end
+        M.listTimer = hs.timer.doAfter(0.05, function()
+          if restoreMouse then restoreMouse() end
+          if done then M.listTimer = hs.timer.doAfter(0.15, done) end
+        end)
       end)
       return true
     end
   end
   return false
+end
+
+local function doubleClick(point)
+  local event = hs.eventtap.event
+  local mouse = hs.mouse.absolutePosition()
+  for n = 1, 2 do
+    for _, kind in ipairs({ event.types.leftMouseDown, event.types.leftMouseUp }) do
+      event.newMouseEvent(kind, point):setProperty(event.properties.mouseEventClickState, n):post()
+    end
+  end
+  M.openTimer = hs.timer.doAfter(0.1, function() hs.mouse.absolutePosition(mouse) end)
+end
+
+-- 그 자리에 실제로 row가 보일 때만 더블클릭한다.
+local function openRow(list, row)
+  local area, f = list:attributeValue("AXParent"):attributeValue("AXFrame"), row:attributeValue("AXFrame")
+  if not f or f.y < area.y or f.y + f.h > area.y + area.h then return false end
+  local point = { x = f.x + f.w * 0.6, y = f.y + f.h / 2 }
+  local hit = hs.axuielement.systemElementAtPosition(point)
+  while hit and hit:attributeValue("AXRole") ~= "AXRow" do hit = hit:attributeValue("AXParent") end
+  if not hit or hit ~= row then return false end
+  doubleClick(point)
+  return true
+end
+
+-- 채팅 목록에서 이름이 정확히 같은 첫 방을 찾아 연다. 목록이 길어 나눠 읽는다.
+function M.openChat(app, name, done)
+  return M.showChatList(app, function()
+    local list = M.chatList(app)
+    local rows, index, found = list and list:attributeValue("AXRows") or {}, 0, nil
+    M.openTimer = hs.timer.doUntil(function() return found or index >= #rows end, function()
+      for _ = 1, 3 do
+        index = index + 1
+        if rows[index] and M.readRow(rows[index]) == name then found = rows[index]; break end
+      end
+      if not found then
+        if index >= #rows then done(false) end
+        return
+      end
+      local scroll = list:attributeValue("AXParent")
+      local area, content, f = scroll:attributeValue("AXFrame"), list:attributeValue("AXFrame"), found:attributeValue("AXFrame")
+      local bar = scroll:attributeValue("AXVerticalScrollBar")
+      if bar and (f.y < area.y or f.y + f.h > area.y + area.h) then
+        local ratio = (f.y - content.y - (area.h - f.h) / 2) / (content.h - area.h)
+        bar:setAttributeValue("AXValue", math.max(0, math.min(1, ratio)))
+      end
+      M.rowTimer = hs.timer.doAfter(0.2, function() done(openRow(list, found)) end)
+    end, 0.01)
+  end)
 end
 
 -- 채팅창 메뉴를 열어 titles 중 하나와 이름이 정확히 같은 항목을 누른다.

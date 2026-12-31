@@ -21,6 +21,10 @@ function obj:sync()
   for id, win in pairs(visible) do self.windows[id] = win end
   for _, id in ipairs(self.keeper:orderedRooms()) do
     if not visible[id] and WM.isClosed(app, id) then
+      -- 다시 열 수 있도록 메모리에만 기억한다.
+      if self.titles[id] then
+        table.insert(self.closed, { title = self.titles[id], folder = self.keeper:folderOf(id) })
+      end
       self.keeper:closeRoom(id)
       self.windows[id], self.titles[id], self.unread[id] = nil, nil, nil
       changed = true
@@ -32,7 +36,15 @@ function obj:sync()
     if not self.keeper:hasRoom(id) then new[#new + 1] = id end
   end
   table.sort(new)
-  for _, id in ipairs(new) do self.keeper:openRoom(id); self.isNew[id] = true; changed = true end
+  for _, id in ipairs(new) do
+    self.keeper:openRoom(id)
+    self.isNew[id], changed = true, true
+    local reopening = self.reopening
+    if reopening and reopening.title == self.titles[id] then
+      if not reopening.folder or self.keeper:folder(reopening.folder) then self.keeper:moveRoom(id, reopening.folder) end
+      self.reopening = nil
+    end
+  end
   if changed then self:save() end
   return app, visible
 end
@@ -243,6 +255,26 @@ function obj:newChat()
   end
 end
 
+-- 마지막으로 닫은 채팅방을 채팅 목록에서 찾아 다시 열고, 있던 폴더에 넣는다.
+function obj:reopenClosed()
+  self:sync()
+  local open, last = {}, nil
+  for _, title in pairs(self.titles) do open[title] = true end
+  repeat last = table.remove(self.closed) until not last or not open[last.title]
+  local app = WM.app()
+  if not last or not app then return hs.alert.show("다시 열 채팅방이 없습니다.", 1.5) end
+  self.reopening = last
+  local function failed(message)
+    self.reopening = nil
+    table.insert(self.closed, last)
+    hs.alert.show(message, 2)
+  end
+  local started = WM.openChat(app, last.title, function(ok)
+    if not ok then failed("채팅 목록에서 방을 찾지 못했습니다.") end
+  end)
+  if not started then failed("카카오톡 메인 창을 열어주세요.") end
+end
+
 function obj:promptFolder(folder)
   local button, name = hs.dialog.textPrompt(folder and "폴더 이름 변경" or "새 폴더",
     "폴더 이름을 입력하세요.", folder and folder.name or "", "확인", "취소")
@@ -279,6 +311,31 @@ function obj:roomMenu(id)
   return menu
 end
 
+local function swatch(color)
+  local canvas = hs.canvas.new({ x = 0, y = 0, w = 14, h = 14 })
+  canvas[1] = { type = "circle", action = "fill", radius = 6, center = { x = 7, y = 7 },
+    fillColor = { hex = TabBar.colors[color] } }
+  local image = canvas:imageFromCanvas()
+  canvas:delete()
+  return image
+end
+
+function obj:colorMenu(folder)
+  local menu = {}
+  for _, color in ipairs(TabBar.colorOrder) do
+    menu[#menu + 1] = { title = TabBar.colorNames[color], image = swatch(color), checked = folder.color == color,
+      fn = function() folder.color = color; self:save(); self:refresh() end }
+  end
+  return menu
+end
+
+function obj:toggleTheme()
+  TabBar.mode = TabBar.mode == "dark" and "light" or "dark"
+  self.keeper.state.theme = TabBar.mode
+  self:save()
+  self:refresh()
+end
+
 function obj:folderMenu(id)
   local folder, index = self.keeper:folder(id)
   local active = self.keeper.active
@@ -289,6 +346,7 @@ function obj:folderMenu(id)
     { title = "현재 채팅방을 여기로 이동", disabled = not active or self.keeper:folderOf(active) == id,
       fn = function() self.keeper:moveRoom(active, id); self:save(); self:refresh() end },
     { title = "-" },
+    { title = "색상", menu = self:colorMenu(folder) },
     { title = "이름 변경…", fn = function() self:promptFolder(folder); self:refresh() end },
     { title = "위로 이동", disabled = index == 1, fn = move(index - 1) },
     { title = "아래로 이동", disabled = index == #self.keeper.state.folders.list, fn = move(index + 1) },
@@ -306,7 +364,8 @@ function obj:openFolder(n)
 end
 
 function obj:onClick(item, right)
-  if item.kind ~= "add" and right then
+  if item.kind == "theme" then self:toggleTheme()
+  elseif item.kind ~= "add" and right then
     local menu = item.kind == "room" and self:roomMenu(item.id) or self:folderMenu(item.id)
     self.popup:setMenu(menu)
     self.popup:popupMenu(hs.mouse.absolutePosition())
@@ -327,9 +386,10 @@ end
 function obj:start()
   if self.timer then return self end
   self.windows, self.titles, self.unfloated, self.isNew = {}, {}, {}, {}
-  self.visible, self.aligned, self.unread = {}, {}, {}
+  self.visible, self.aligned, self.unread, self.closed = {}, {}, {}, {}
   local saved = hs.fs.attributes(STATE_FILE) and hs.json.read(STATE_FILE)
   self.keeper = FolderKeeper.new(saved)
+  TabBar.mode = self.keeper.state.theme == "light" and "light" or "dark"
   self.bar = TabBar.new(function(item, right) self:onClick(item, right) end,
     function(id, target) self:onDrop(id, target) end)
   self.popup = hs.menubar.new(false)
@@ -345,6 +405,9 @@ function obj:start()
       self:switchTo(self.keeper:siblingRoom(n))
     end))
   end
+
+  -- 마지막 채팅창을 닫은 뒤에도 쓸 수 있도록 카카오톡이 앞에 있으면 항상 켠다.
+  self.reopenKey = hs.hotkey.new({ "cmd", "shift" }, "t", function() self:reopenClosed() end)
 
   -- Ctrl+숫자는 다른 앱이 전역 단축키로 이미 등록한 경우가 있어 hs.hotkey로는 실패한다.
   -- 채팅창이 앞에 있는 동안만 그 키를 먼저 받고, 나머지 키는 그대로 통과시킨다.
@@ -366,6 +429,7 @@ function obj:start()
   local function activated(app)
     self:observe(app)
     self.dragTap:start()
+    self.reopenKey:enable()
     self:refresh()
   end
   self.watcher = hs.application.watcher.new(function(_, event, app)
@@ -373,6 +437,7 @@ function obj:start()
     if event == hs.application.watcher.activated then activated(app)
     elseif event == hs.application.watcher.deactivated or event == hs.application.watcher.terminated then
       self.dragTap:stop()
+      self.reopenKey:disable()
       self:setHotkeys(false)
     end
   end)
@@ -392,6 +457,7 @@ function obj:stop()
   if self.soonTimer then self.soonTimer:stop() end
   if self.observer then self.observer:stop(); self.observer = nil end
   for _, key in ipairs(self.hotkeys) do key:delete() end
+  self.reopenKey:delete()
   self.bar:delete()
   self.popup:delete()
   self.timer, self.hotkeysOn, self.barID = nil, nil, nil

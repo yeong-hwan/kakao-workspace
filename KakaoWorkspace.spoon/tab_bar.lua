@@ -3,17 +3,26 @@ local TabBar = { width = 170 }
 TabBar.__index = TabBar
 
 local ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, PADDING, LIGHT = 28, 21, 8, 12, 8, 8
-TabBar.theme = { background = "#262427", active = "#1A181B", text = "#FCFCFA", muted = "#8B888F", raised = "#4A474D",
-  unread = "#FF5F57" }
+TabBar.themes = {
+  dark = { background = "#262427", active = "#1A181B", text = "#FCFCFA", muted = "#8B888F", raised = "#4A474D",
+    unread = "#FF5F57", ground = 0.15 },
+  light = { background = "#F1F0F2", active = "#FFFFFF", text = "#262427", muted = "#6C6871", raised = "#D8D5DC",
+    unread = "#E5342B", ground = 0.25 },
+}
+TabBar.mode = "dark"
+local CHIP_INK = "#262427"
 TabBar.colors = {
   red = "#FF7272", orange = "#E8915A", yellow = "#EDB23E", lime = "#B5C95A", cyan = "#78BCE4",
   blue = "#3AB0E0", purple = "#A093E2", pink = "#E07BA8", slate = "#7D8FB3",
 }
 TabBar.colorOrder = { "red", "orange", "yellow", "lime", "cyan", "blue", "purple", "pink", "slate" }
+TabBar.colorNames = { red = "빨강", orange = "주황", yellow = "노랑", lime = "연두", cyan = "하늘",
+  blue = "파랑", purple = "보라", pink = "분홍", slate = "회청" }
 
 -- 모든 폴더를 펼치고, 높이가 모자라면 활성 폴더만 남기고 접는다. 그래도 넘치면 탭 높이를 줄인다.
 -- 두 번째 반환값은 펼친 폴더마다 이름표부터 마지막 탭까지 감싸는 바탕이다.
 function TabBar.layout(groups, active, activeFolder, titles, unread, height)
+  local themeY = height - MARGIN - FOLDER_HEIGHT
   local function build(collapse, roomHeight)
     local items, grounds, y = {}, {}, MARGIN
     local function add(item, gap, h)
@@ -44,7 +53,10 @@ function TabBar.layout(groups, active, activeFolder, titles, unread, height)
       if ground then ground.h = y + 4 - ground.y end
     end
     add({ kind = "add", id = "add", label = "+" }, SECTION_GAP, FOLDER_HEIGHT)
-    return items, grounds, y + MARGIN - height
+    -- 화면 모드 전환은 맨 아래에 고정한다.
+    items[#items + 1] = { kind = "theme", id = "theme", y = themeY, h = FOLDER_HEIGHT,
+      label = TabBar.mode == "dark" and "☀ 라이트 모드" or "☾ 다크 모드" }
+    return items, grounds, y + MARGIN - themeY
   end
 
   local items, grounds, over = build(false, ROOM_HEIGHT)
@@ -63,7 +75,7 @@ function TabBar.dropTarget(items, roomID, y)
   local dragged, hit
   for _, item in ipairs(items) do
     if item.id == roomID then dragged = item end
-    if not hit and item.kind ~= "add" and y < item.y + item.h + 1 then hit = item end
+    if not hit and (item.kind == "folder" or item.kind == "room") and y < item.y + item.h + 1 then hit = item end
   end
   if not dragged or hit == dragged then return nil end
   if not hit then
@@ -89,7 +101,8 @@ function TabBar.dropTarget(items, roomID, y)
 end
 
 local FONTS = { folder = { name = ".AppleSystemUIFontDemi", size = 10.5 },
-  room = { name = ".AppleSystemUIFont", size = 12.5 }, add = { name = ".AppleSystemUIFont", size = 16 } }
+  room = { name = ".AppleSystemUIFont", size = 12.5 }, add = { name = ".AppleSystemUIFont", size = 16 },
+  theme = { name = ".AppleSystemUIFont", size = 11.5 } }
 
 local function styled(kind, text, color, alpha)
   return hs.styledtext.new(text, { font = FONTS[kind], color = { hex = color, alpha = alpha or 1 },
@@ -175,7 +188,7 @@ function TabBar:render()
   local items = self.items
   local drag = self.drag and self.drag.moved and self.drag
   local target = drag and TabBar.dropTarget(items, drag.item.id, drag.y)
-  local theme, left, width = TabBar.theme, MARGIN, TabBar.width - MARGIN * 2
+  local theme, left, width = TabBar.themes[TabBar.mode], MARGIN, TabBar.width - MARGIN * 2
   local function box(x, y, w, h, radius, color, alpha)
     return { type = "rectangle", action = "fill", frame = { x = x, y = y, w = w, h = h },
       roundedRectRadii = { xRadius = radius, yRadius = radius }, fillColor = { hex = color, alpha = alpha or 1 } }
@@ -184,13 +197,13 @@ function TabBar:render()
     roundedRectRadii = { xRadius = 9, yRadius = 9 } } }
   for _, ground in ipairs(self.grounds) do
     elements[#elements + 1] = box(left - 4, ground.y, width + 8, ground.h, 9,
-      TabBar.colors[ground.color] or TabBar.colors.slate, 0.15)
+      TabBar.colors[ground.color] or TabBar.colors.slate, theme.ground)
   end
   local function drawItem(item, y, ghost)
     local ink = item.unread and theme.text or theme.muted
     local alpha = ghost and 0.55 or drag and item.id == drag.item.id and 0.3 or 1
     if item.kind == "folder" then
-      ink = theme.background
+      ink = CHIP_INK
       if target and target.chip == item.id then
         elements[#elements + 1] = box(left - 3, y - 3, width + 6, item.h + 6, 8, theme.text)
       end
@@ -208,7 +221,7 @@ function TabBar:render()
       if item.kind == "folder" then -- 폴더 색에 묻히지 않도록 어두운 테두리를 두른다.
         local size = LIGHT + 5
         elements[#elements + 1] = box(left + width - PADDING - LIGHT / 2 - size / 2, y + (item.h - size) / 2,
-          size, size, size / 2, theme.background)
+          size, size, size / 2, CHIP_INK)
       end
       elements[#elements + 1] = { type = "circle", action = "fill", radius = LIGHT / 2,
         center = { x = left + width - PADDING - LIGHT / 2, y = y + item.h / 2 },
