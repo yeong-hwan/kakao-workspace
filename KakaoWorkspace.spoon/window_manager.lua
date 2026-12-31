@@ -117,6 +117,13 @@ function M.showChatList(app, done)
     if hs.axuielement.windowElement(win):attributeValue("AXIdentifier") == "Main Window" then
       if win:isMinimized() then win:unminimize() end
       win:focus()
+      -- 이미 채팅 목록이면 탭 버튼을 누르지 않는다. 그래야 마우스가 움직이지 않는다.
+      local list = M.chatList(app)
+      local first = list and (list:attributeValue("AXRows") or {})[1]
+      if first and M.readRow(first) then
+        if done then M.listTimer = hs.timer.doAfter(0.1, done) end
+        return true
+      end
       M.listTimer = hs.timer.doAfter(0.3, function()
         local _, restoreMouse = clickButton(win, "chatrooms")
         M.listTimer = hs.timer.doAfter(0.05, function()
@@ -130,27 +137,19 @@ function M.showChatList(app, done)
   return false
 end
 
-local function doubleClick(point)
-  local event = hs.eventtap.event
-  local mouse = hs.mouse.absolutePosition()
-  for n = 1, 2 do
-    for _, kind in ipairs({ event.types.leftMouseDown, event.types.leftMouseUp }) do
-      event.newMouseEvent(kind, point):setProperty(event.properties.mouseEventClickState, n):post()
-    end
-  end
-  M.openTimer = hs.timer.doAfter(0.1, function() hs.mouse.absolutePosition(mouse) end)
-end
-
--- 그 자리에 실제로 row가 보일 때만 더블클릭한다.
-local function openRow(list, row)
-  local area, f = list:attributeValue("AXParent"):attributeValue("AXFrame"), row:attributeValue("AXFrame")
-  if not f or f.y < area.y or f.y + f.h > area.y + area.h then return false end
-  local point = { x = f.x + f.w * 0.6, y = f.y + f.h / 2 }
-  local hit = hs.axuielement.systemElementAtPosition(point)
-  while hit and hit:attributeValue("AXRole") ~= "AXRow" do hit = hit:attributeValue("AXParent") end
-  if not hit or hit ~= row then return false end
-  doubleClick(point)
-  return true
+-- 마우스를 움직이지 않고, 목록에서 row를 선택한 뒤 Return으로 연다.
+-- 다른 곳에 입력되지 않도록 카카오톡이 앞에 있고 목록에서 그 줄만 선택된 것을 확인했을 때만 누른다.
+local function openRow(app, list, row, done)
+  list:setAttributeValue("AXFocused", true)
+  list:setAttributeValue("AXSelectedRows", { row })
+  M.rowTimer = hs.timer.doAfter(0.08, function()
+    local selected = list:attributeValue("AXSelectedRows") or {}
+    local focused = hs.axuielement.applicationElement(app):attributeValue("AXFocusedUIElement")
+    if not app:isFrontmost() or focused ~= list or #selected ~= 1 or selected[1] ~= row then return done(false) end
+    hs.eventtap.event.newKeyEvent({}, "return", true):post(app)
+    hs.eventtap.event.newKeyEvent({}, "return", false):post(app)
+    done(true)
+  end)
 end
 
 -- 채팅 목록에서 이름이 정확히 같은 첫 방을 찾아 연다. 목록이 길어 나눠 읽는다.
@@ -167,14 +166,7 @@ function M.openChat(app, name, done)
         if index >= #rows then done(false) end
         return
       end
-      local scroll = list:attributeValue("AXParent")
-      local area, content, f = scroll:attributeValue("AXFrame"), list:attributeValue("AXFrame"), found:attributeValue("AXFrame")
-      local bar = scroll:attributeValue("AXVerticalScrollBar")
-      if bar and (f.y < area.y or f.y + f.h > area.y + area.h) then
-        local ratio = (f.y - content.y - (area.h - f.h) / 2) / (content.h - area.h)
-        bar:setAttributeValue("AXValue", math.max(0, math.min(1, ratio)))
-      end
-      M.rowTimer = hs.timer.doAfter(0.2, function() done(openRow(list, found)) end)
+      openRow(app, list, found, done)
     end, 0.01)
   end)
 end

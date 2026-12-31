@@ -5,7 +5,7 @@ TabBar.__index = TabBar
 -- Herdr 사이드바와 같은 모양: 머리줄(제목, 새 폴더, 새 채팅), 폴더 색 글씨와 가는 선으로 된 폴더 제목,
 -- 폴더 안 방 왼쪽의 폴더 색 띠.
 local HEADER, ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, INDENT, PADDING, LIGHT = 26, 24, 22, 8, 10, 12, 8, 7
-local TOGGLE, EDGE = 52, 6
+local TOGGLE, GRIP, EDGE = 52, 26, 7
 TabBar.themes = {
   dark = { background = "#262427", text = "#FCFCFA", muted = "#A9A6AD", dim = "#6E6A72", line = "#3A373D",
     raised = "#4A474D", knob = "#5A565F", unread = "#FF5F57" },
@@ -63,6 +63,9 @@ function TabBar.layout(groups, active, activeFolder, titles, unread, height)
     -- 화면 모드 전환은 맨 아래에 고정한다.
     items[#items + 1] = { kind = "theme", id = "theme", label = TabBar.mode, y = themeY, h = FOLDER_HEIGHT,
       x = MARGIN, w = TOGGLE }
+    -- 채팅창 크기 조절과 겹치지 않도록 폭 손잡이는 가장자리가 아니라 안쪽에 둔다.
+    items[#items + 1] = { kind = "grip", id = "grip", label = "grip", y = themeY, h = FOLDER_HEIGHT,
+      x = right - GRIP, w = GRIP }
     return items, grounds, y + MARGIN - themeY
   end
 
@@ -127,12 +130,12 @@ function TabBar.new(onClick, onDrop, onResize)
   self.canvas:clickActivating(false)
   self.canvas:canvasMouseEvents(true, false, false, false)
   self.canvas:mouseCallback(function(_, _, _, x, y)
-    local edge = x <= EDGE and "left" or x >= TabBar.width - EDGE and "right"
-    if edge and not self.rightClick then return self:pressEdge(edge, self.canvas:frame().x + x) end
+    if x <= EDGE and not self.rightClick then return self:pressEdge("left", self.canvas:frame().x + x) end
     for _, item in ipairs(self.items) do
       if item.kind ~= "title" and y >= item.y and y <= item.y + item.h
         and (not item.x or (x >= item.x and x <= item.x + item.w)) then
-        if self.rightClick then self:later(function() self.onClick(item, true) end)
+        if item.kind == "grip" then self:pressEdge("right", self.canvas:frame().x + x)
+        elseif self.rightClick then self:later(function() self.onClick(item, true) end)
         else self:press(item, y) end
         return
       end
@@ -290,6 +293,13 @@ function TabBar:render()
       text(styled(strong and "active" or "room", item.label, strong and theme.text or theme.muted, alpha),
         x, y, left + width - x - lightSpace, item.h)
       if item.unread then dot(left + width - PADDING / 2 - LIGHT / 2, y + item.h / 2, alpha) end
+    elseif item.kind == "grip" then -- 좌우 화살표
+      local cx, cy = item.x + item.w / 2, y + item.h / 2
+      elements[#elements + 1] = line({ { x = cx - 7, y = cy }, { x = cx + 7, y = cy } }, theme.dim)
+      for _, side in ipairs({ -1, 1 }) do
+        elements[#elements + 1] = line({ { x = cx + side * 4, y = cy - 3 }, { x = cx + side * 7, y = cy },
+          { x = cx + side * 4, y = cy + 3 } }, theme.dim)
+      end
     else -- 화면 모드 토글: 해와 달 중 현재 모드 쪽에 손잡이가 놓인다.
       local half = item.w / 2
       elements[#elements + 1] = box(item.x, y, item.w, item.h, item.h / 2, theme.line)
@@ -303,7 +313,7 @@ function TabBar:render()
     end
   end
   -- 폭 조절 손잡이
-  elements[#elements + 1] = box(TabBar.width - 4, self.canvas:frame().h / 2 - 14, 2, 28, 1, theme.dim)
+  elements[#elements + 1] = box(2, self.canvas:frame().h / 2 - 14, 2, 28, 1, theme.dim)
   for _, item in ipairs(items) do drawItem(item, item.y) end
   if target and target.lineY then
     elements[#elements + 1] = box(left, target.lineY - 1, width, 2, 1, theme.text)

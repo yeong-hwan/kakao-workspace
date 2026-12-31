@@ -461,7 +461,8 @@ function obj:start()
     if now - (self.lastFollow or 0) > 1 / 60 then self.lastFollow = now; self:follow() end
     return false
   end)
-  self.timer = hs.timer.doEvery(0.5, function() self:refresh() end)
+  -- 창이 닫히는 순간 등에 한 번 실패해도 멈추지 않게 한다.
+  self.timer = hs.timer.new(0.5, function() self:refresh() end, true):start()
   local function activated(app)
     self:observe(app)
     self.dragTap:start()

@@ -14,22 +14,22 @@ end
 local titles = { a = "A", b = "같은 이름", c = "같은 이름", d = "D 🏢" }
 
 local items, grounds = TabBar.layout(groups, "b", "f1", titles, { d = true }, 700)
-assert(labels(items) == "채팅|새 폴더|+|A|개인|같은 이름|같은 이름|업무|D 🏢|dark", labels(items))
+assert(labels(items) == "채팅|새 폴더|+|A|개인|같은 이름|같은 이름|업무|D 🏢|dark|grip", labels(items))
 assert(items[1].y == items[2].y and items[2].y == items[3].y and items[2].x + items[2].w <= items[3].x, "머리줄: 제목, 새 폴더, 새 채팅")
 assert(items[6].active and not items[7].active, "동명 방은 ID로 구분")
 assert(items[9].unread and not items[4].unread and not items[8].unread, "펼친 폴더는 방에만 불을 켬")
-for i = 5, #items do assert(items[i].y >= items[i - 1].y + items[i - 1].h, "겹치지 않음") end
+for i = 5, #items - 1 do assert(items[i].y >= items[i - 1].y + items[i - 1].h, "겹치지 않음") end
 assert(#grounds == 2)
 assert(grounds[1].y >= items[5].y + items[5].h and grounds[1].y <= items[6].y and grounds[1].y + grounds[1].h >= items[7].y + items[7].h, "색 띠가 폴더의 방을 모두 덮음")
 assert(grounds[1].y + grounds[1].h <= grounds[2].y, "색 띠가 다음 폴더를 침범하지 않음")
 
 -- 높이가 모자라면 활성 폴더만 펼치고, 접힌 폴더에 불을 켠다.
 local small = TabBar.layout(groups, "b", "f1", titles, { d = true }, 190)
-assert(labels(small) == "채팅|새 폴더|+|A|개인|같은 이름|같은 이름|업무|dark", labels(small))
+assert(labels(small) == "채팅|새 폴더|+|A|개인|같은 이름|같은 이름|업무|dark|grip", labels(small))
 assert(small[8].unread and small[8].count == 1, "접힌 폴더: 방 수와 안 읽음")
 for _, height in ipairs({ 160, 190, 700 }) do
   local last = TabBar.layout(groups, "b", "f1", titles, {}, height)
-  assert(last[#last - 1].y + last[#last - 1].h <= last[#last].y, "모드 전환과 겹침: " .. height)
+  assert(last[#last - 2].y + last[#last - 2].h <= last[#last].y, "모드 전환과 겹침: " .. height)
   last = last[#last]
   assert(last.y + last.h <= height, "높이 초과: " .. height)
 end
