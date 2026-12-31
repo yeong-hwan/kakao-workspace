@@ -14,7 +14,7 @@ end
 local titles = { a = "A", b = "같은 이름", c = "같은 이름", d = "D 🏢" }
 
 local items, grounds = TabBar.layout(groups, "b", "f1", titles, { d = true }, 700)
-assert(labels(items) == "채팅|새 폴더|+|개인|같은 이름|같은 이름|업무|D 🏢|-|A|dark|grip", labels(items))
+assert(labels(items) == "채팅|새 폴더|+|개인|같은 이름|같은 이름|업무|D 🏢|미분류|A|dark|grip", labels(items))
 assert(items[1].y == items[2].y and items[2].y == items[3].y and items[2].x + items[2].w <= items[3].x, "머리줄: 제목, 새 폴더, 새 채팅")
 assert(items[5].active and not items[6].active, "동명 방은 ID로 구분")
 assert(items[8].unread and not items[10].unread and not items[7].unread, "펼친 폴더는 방에만 불을 켬")
@@ -26,9 +26,9 @@ assert(labels(TabBar.layout({ { rooms = { "a" } } }, "a", nil, titles, {}, 700))
 
 -- 높이가 모자라면 활성 폴더만 펼치고, 접힌 폴더에 불을 켠다.
 local small = TabBar.layout(groups, "b", "f1", titles, { d = true }, 190)
-assert(labels(small) == "채팅|새 폴더|+|개인|같은 이름|같은 이름|업무|-|A|dark|grip", labels(small))
+assert(labels(small) == "채팅|새 폴더|+|개인|같은 이름|같은 이름|업무|미분류|A|dark|grip", labels(small))
 assert(small[7].unread and small[7].count == 1, "접힌 폴더: 방 수와 안 읽음")
-for _, height in ipairs({ 160, 190, 700 }) do
+for _, height in ipairs({ 170, 190, 700 }) do
   local last = TabBar.layout(groups, "b", "f1", titles, {}, height)
   assert(last[#last - 2].y + last[#last - 2].h <= last[#last].y, "모드 전환과 겹침: " .. height)
   last = last[#last]

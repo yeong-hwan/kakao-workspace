@@ -5,7 +5,7 @@ TabBar.__index = TabBar
 -- Herdr 사이드바와 같은 모양: 머리줄(제목, 새 폴더, 새 채팅), 폴더 색 글씨와 가는 선으로 된 폴더 제목,
 -- 폴더 안 방 왼쪽의 폴더 색 띠.
 local HEADER, ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, INDENT, PADDING, LIGHT = 26, 24, 22, 8, 10, 12, 8, 7
-local TOGGLE, GRIP, EDGE, DIVIDER = 52, 44, 14, 9
+local TOGGLE, GRIP, EDGE = 52, 44, 14
 TabBar.themes = {
   dark = { background = "#1A181B", active = "#343138", text = "#FFFFFF", muted = "#99969D", dim = "#6E6A72", line = "#343138",
     raised = "#4A474D", knob = "#5A565F", unread = "#FF5F57" },
@@ -51,8 +51,8 @@ function TabBar.layout(groups, active, activeFolder, titles, unread, height)
         elseif not expanded then
           for _, roomID in ipairs(group.rooms) do item.unread = item.unread or unread[roomID] end
         end
-      elseif #groups > 1 then -- 폴더와 미분류 방을 나누는 선
-        add({ kind = "divider", id = "divider", label = "-" }, SECTION_GAP, DIVIDER)
+      elseif #groups > 1 then -- 폴더와 미분류 방을 나누는 줄. 폴더 제목과 같은 모양이다.
+        add({ kind = "divider", id = "divider", label = "미분류" }, SECTION_GAP, FOLDER_HEIGHT)
       end
       if expanded then
         for _, roomID in ipairs(group.rooms) do
@@ -113,8 +113,8 @@ function TabBar.dropTarget(items, roomID, y)
   return { folder = hit.folder, index = index, lineY = after and hit.y + hit.h + 1 or hit.y - 1 }
 end
 
-local FONTS = { folder = { name = ".AppleSystemUIFontDemi", size = 10.5 },
-  room = { name = ".AppleSystemUIFont", size = 12.5 }, active = { name = ".AppleSystemUIFontDemi", size = 12.5 }, title = { name = ".AppleSystemUIFont", size = 11.5 },
+local FONTS = { folder = { name = ".AppleSystemUIFontMedium", size = 11 },
+  room = { name = ".AppleSystemUIFont", size = 12.5 }, active = { name = ".AppleSystemUIFontMedium", size = 12.5 }, title = { name = ".AppleSystemUIFont", size = 11.5 },
   theme = { name = ".AppleSystemUIFont", size = 12 } }
 
 local function styled(kind, text, color, alpha)
@@ -298,8 +298,8 @@ function TabBar:render()
         end
         layer(0, true); layer(0, false); layer(3, false)
       end
-    elseif item.kind == "folder" then
-      local color = TabBar.colors[item.color] or TabBar.colors.slate
+    elseif item.kind == "folder" or item.kind == "divider" then
+      local color = item.kind == "divider" and theme.dim or TabBar.colors[item.color] or TabBar.colors.slate
       if target and target.chip == item.id then elements[#elements + 1] = box(left, y, width, item.h, 6, theme.raised) end
       local name = styled("folder", item.label, color)
       local nw = math.min(hs.drawing.getTextDrawingSize(name).w + 1, width - 40)
@@ -325,8 +325,6 @@ function TabBar:render()
       text(styled(strong and "active" or "room", item.label, strong and theme.text or theme.muted, alpha),
         x, y, left + width - x - lightSpace, item.h)
       if item.unread then dot(left + width - PADDING / 2 - LIGHT / 2, y + item.h / 2, alpha) end
-    elseif item.kind == "divider" then
-      elements[#elements + 1] = box(left + 2, y + item.h / 2, width - 4, 1, 0, theme.dim, 0.6)
     elseif item.kind == "grip" then -- 좌우 화살표
       local on = self.hover and self.hover.edge == "right"
       elements[#elements + 1] = box(item.x, y, item.w, item.h, item.h / 2, on and theme.knob or theme.line)
