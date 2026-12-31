@@ -48,7 +48,7 @@ function obj:sync()
   table.sort(new)
   for _, id in ipairs(new) do
     self.keeper:openRoom(id)
-    self.isNew[id], changed = true, true
+    self.isNew[id], changed = hs.timer.secondsSinceEpoch(), true
     self.keeper:recall(id, nameKey(self.titles[id]))
   end
   if changed then self:save() end
@@ -116,6 +116,29 @@ function obj:hide()
   self:setHotkeys(false)
 end
 
+local function sameFrame(a, b)
+  return a and b and math.abs(a.x - b.x) < 1 and math.abs(a.y - b.y) < 1
+    and math.abs(a.w - b.w) < 1 and math.abs(a.h - b.h) < 1
+end
+
+-- 최소 크기 때문에 똑같이 맞지 않는 창을 계속 건드리지 않도록 마지막으로 맞춘 결과를 기억한다.
+function obj:place(id, win, frame)
+  local current, last = win:frame(), self.aligned[id]
+  if sameFrame(current, frame) or last and sameFrame(last.target, frame) and sameFrame(last.result, current) then return end
+  win:setFrame(frame, 0)
+  self.aligned[id] = { target = frame, result = win:frame() }
+end
+
+-- 카카오톡은 새 창을 띄운 직후 기억하던 크기로 다시 바꾸기도 한다.
+-- 그동안에는 새 창을 기준으로 삼지 않고 기존 채팅창 자리에 맞춘다.
+local SETTLE_SECONDS = 1.5
+
+function obj:isSettling(id)
+  local openedAt = self.isNew[id]
+  if openedAt and hs.timer.secondsSinceEpoch() - openedAt >= SETTLE_SECONDS then self.isNew[id] = nil end
+  return self.isNew[id] ~= nil and self.groupFrame ~= nil
+end
+
 function obj:refresh()
   self.bar:checkRelease()
   local app, visible = self:sync()
@@ -124,10 +147,6 @@ function obj:refresh()
   local focused = front and app:focusedWindow()
   local focusedID = focused and focused:id() and WM.roomID(app, focused)
   if focusedID and visible[focusedID] and self.keeper.active ~= focusedID then
-    -- 새로 연 채팅창은 보고 있던 채팅창 자리에 겹쳐 놓는다.
-    local previous = visible[self.keeper.active]
-    if self.isNew[focusedID] and previous then focused:setFrame(previous:frame(), 0) end
-    self.isNew[focusedID] = nil
     self.keeper:activate(focusedID)
     self:save()
   end
@@ -147,6 +166,9 @@ function obj:refresh()
   self:setHotkeys(front and focusedID == id)
   if focusedID == id then self:unfloat(id, win) end
 
+  local pressed = hs.eventtap.checkMouseButtons().left
+  local settling = self:isSettling(id)
+  if settling and not pressed then self:place(id, win, self.groupFrame) end
   local f, screen = win:frame(), win:screen():frame()
   if front and f.x < screen.x + TabBar.width and not hs.eventtap.checkMouseButtons().left then
     f.x = screen.x + TabBar.width
@@ -155,7 +177,11 @@ function obj:refresh()
     f = win:frame()
   end
   self:moveBar(f)
-  if not hs.eventtap.checkMouseButtons().left then self:alignOthers(f) end
+  -- 최소 크기에 걸려 다 맞추지 못한 창 때문에 기존 채팅창 크기를 바꾸지 않는다.
+  local placed = self.aligned[id]
+  local limited = placed and sameFrame(placed.target, self.groupFrame) and sameFrame(placed.result, f)
+  if not settling and not limited then self.groupFrame = f end
+  if not pressed then self:alignOthers(self.groupFrame) end
   if focusedID == id then self.unread[id] = nil end -- 보고 있는 방은 읽은 것으로 본다.
   self:drawBar(f.h)
   self:pollUnread(app)
@@ -206,26 +232,17 @@ function obj:unfloat(id, win)
   end)
 end
 
-local function sameFrame(a, b)
-  return a and b and math.abs(a.x - b.x) < 1 and math.abs(a.y - b.y) < 1
-    and math.abs(a.w - b.w) < 1 and math.abs(a.h - b.h) < 1
-end
-
 -- 나머지 채팅창을 활성 채팅창 자리에 겹쳐 둔다. 끄는 중에는 위치만 옮기고
--- 크기는 버튼을 뗀 뒤 맞춘다. 최소 크기 때문에 똑같이 맞지 않는 창을 계속 건드리지 않도록
--- 마지막으로 맞춘 결과를 기억한다.
+-- 크기는 버튼을 뗀 뒤 맞춘다.
 function obj:alignOthers(frame, dragging)
   for id, win in pairs(self.visible) do
     if id ~= self.keeper.active and not win:isMinimized() and not win:isFullScreen() then
-      local current, last = win:frame(), self.aligned[id]
       if dragging then
+        local current = win:frame()
         if math.abs(current.x - frame.x) >= 1 or math.abs(current.y - frame.y) >= 1 then
           win:setTopLeft({ x = frame.x, y = frame.y })
         end
-      elseif not sameFrame(current, frame)
-        and not (last and sameFrame(last.target, frame) and sameFrame(last.result, current)) then
-        win:setFrame(frame, 0)
-        self.aligned[id] = { target = frame, result = win:frame() }
+      else self:place(id, win, frame)
       end
     end
   end
@@ -240,6 +257,7 @@ function obj:follow()
   if id and id ~= self.keeper.active and self.keeper:hasRoom(id) then self:refresh() end
   local win = self.visible[self.keeper.active]
   if not win or win:isFullScreen() or not self.bar:isShowing() then return end
+  if self:isSettling(self.keeper.active) and not hs.eventtap.checkMouseButtons().left then return self:refresh() end
   local frame = win:frame()
   self:moveBar(frame)
   self:alignOthers(frame, true)
@@ -436,6 +454,7 @@ function obj:start()
   if self.timer then return self end
   self.windows, self.titles, self.unfloated, self.isNew = {}, {}, {}, {}
   self.visible, self.aligned, self.unread, self.closed = {}, {}, {}, {}
+  self.groupFrame = nil
   local saved = hs.fs.attributes(STATE_FILE) and hs.json.read(STATE_FILE)
   self.keeper = FolderKeeper.new(saved)
   TabBar.mode = self.keeper.state.theme == "light" and "light" or "dark"
