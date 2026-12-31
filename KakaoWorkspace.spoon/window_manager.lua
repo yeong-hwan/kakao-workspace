@@ -111,30 +111,56 @@ function M.readRow(row)
   if hasTime then return name, unread end
 end
 
--- 메인 창의 채팅 목록을 앞으로 가져온 뒤 done을 부른다.
-function M.showChatList(app, done)
-  for _, win in ipairs(app:allWindows()) do
-    if hs.axuielement.windowElement(win):attributeValue("AXIdentifier") == "Main Window" then
-      if win:isMinimized() then win:unminimize() end
-      win:focus()
-      -- 이미 채팅 목록이면 탭 버튼을 누르지 않는다. 그래야 마우스가 움직이지 않는다.
-      local list = M.chatList(app)
-      local first = list and (list:attributeValue("AXRows") or {})[1]
-      if first and M.readRow(first) then
-        if done then M.listTimer = hs.timer.doAfter(0.1, done) end
-        return true
+-- 닫힌 창의 AX 요소가 남아 있을 수 있으므로 어느 Space에든 실제로 있는지까지 확인한다.
+function M.hasMainWindow(app)
+  M.chatList(app)
+  local win = M.main and M.main:asHSWindow()
+  local spaces = win and win:id() and hs.spaces.windowSpaces(win:id())
+  return spaces ~= nil and spaces ~= false and #spaces > 0
+end
+
+function M.isDockIconAt(app, point)
+  local el = hs.axuielement.systemElementAtPosition(point)
+  if not el or el:attributeValue("AXRole") ~= "AXDockItem" then return false end
+  local url = el:attributeValue("AXURL")
+  url = type(url) == "table" and url.url or url
+  return type(url) == "string" and url:find(app:path():match("[^/]+$"), 1, true) ~= nil
+end
+
+-- 메뉴 막대의 "채팅"(Cmd+2). 이름은 언어마다 달라 단축키로 찾는다.
+local function chatsMenuItem(app)
+  local bar = hs.axuielement.applicationElement(app):attributeValue("AXMenuBar")
+  for _, top in ipairs(bar and bar:attributeValue("AXChildren") or {}) do
+    local menu = child(top, "AXMenu")
+    for _, item in ipairs(menu and menu:attributeValue("AXChildren") or {}) do
+      if item:attributeValue("AXMenuItemCmdChar") == "2" and item:attributeValue("AXMenuItemCmdModifiers") == 0 then
+        return item
       end
-      M.listTimer = hs.timer.doAfter(0.3, function()
-        local _, restoreMouse = clickButton(win, "chatrooms")
-        M.listTimer = hs.timer.doAfter(0.05, function()
-          if restoreMouse then restoreMouse() end
-          if done then M.listTimer = hs.timer.doAfter(0.15, done) end
-        end)
-      end)
-      return true
     end
   end
-  return false
+end
+
+-- 메인 창의 채팅 목록을 앞으로 가져온 뒤 done(성공 여부)을 부른다. 메인 창이 닫혀 있으면 연다.
+function M.showChatList(app, done)
+  local item = chatsMenuItem(app)
+  if not item then return false end
+  item:performAction("AXPress")
+  local tries = 0
+  M.listTimer = hs.timer.new(0.05, function()
+    tries = tries + 1
+    local list = M.chatList(app)
+    local first = list and (list:attributeValue("AXRows") or {})[1]
+    local ready = first and M.readRow(first) ~= nil
+    if not ready and tries < 30 then return end
+    M.listTimer:stop()
+    local win = ready and M.main:asHSWindow()
+    if win then
+      if win:isMinimized() then win:unminimize() end
+      win:focus()
+    end
+    if done then M.listTimer = hs.timer.doAfter(0.1, function() done(win ~= nil and win ~= false) end) end
+  end, true):start()
+  return true
 end
 
 -- 마우스를 움직이지 않고, 목록에서 row를 선택한 뒤 Return으로 연다.
@@ -154,7 +180,8 @@ end
 
 -- 채팅 목록에서 이름이 정확히 같은 첫 방을 찾아 연다. 목록이 길어 나눠 읽는다.
 function M.openChat(app, name, done)
-  return M.showChatList(app, function()
+  return M.showChatList(app, function(ok)
+    if not ok then return done(false) end
     local list = M.chatList(app)
     local rows, index, found = list and list:attributeValue("AXRows") or {}, 0, nil
     M.openTimer = hs.timer.doUntil(function() return found or index >= #rows end, function()

@@ -286,7 +286,7 @@ end
 function obj:newChat()
   local app = WM.app()
   if not app or not WM.showChatList(app) then
-    hs.alert.show("카카오톡 메인 창을 열어주세요.", 2)
+    hs.alert.show("카카오톡 채팅 목록을 열지 못했습니다.", 2)
   end
 end
 
@@ -305,7 +305,22 @@ function obj:reopenClosed()
   local started = WM.openChat(app, last, function(ok)
     if not ok then failed("채팅 목록에서 방을 찾지 못했습니다.") end
   end)
-  if not started then failed("카카오톡 메인 창을 열어주세요.") end
+  if not started then failed("카카오톡 채팅 목록을 열지 못했습니다.") end
+end
+
+-- Dock 아이콘을 눌렀는데 메인 창이 없으면 채팅 목록을 연다.
+-- 카카오톡이 스스로 열 시간을 준 뒤에 확인한다.
+function obj:checkDockClick(app)
+  if not WM.isDockIconAt(app, hs.mouse.absolutePosition()) then return end
+  -- 다른 데스크탑에서 넘어오는 동안에는 창이 하나도 안 보이므로, 보일 때까지 기다렸다 판단한다.
+  local tries = 0
+  if self.dockTimer then self.dockTimer:stop() end
+  self.dockTimer = hs.timer.new(0.4, function()
+    tries = tries + 1
+    if #app:allWindows() == 0 and tries < 5 then return end
+    self.dockTimer:stop()
+    if not WM.hasMainWindow(app) then WM.showChatList(app) end
+  end, true):start()
 end
 
 function obj:promptFolder(folder)
@@ -456,7 +471,16 @@ function obj:start()
     return true
   end)
 
-  self.dragTap = hs.eventtap.new({ hs.eventtap.event.types.leftMouseDragged }, function()
+  local types = hs.eventtap.event.types
+  self.dragTap = hs.eventtap.new({ types.leftMouseDragged, types.leftMouseUp }, function(event)
+    if event:getType() == types.leftMouseUp then
+      -- 카카오톡이 이미 앞에 있으면 Dock을 눌러도 활성화 알림이 오지 않는다.
+      self.clickTimer = hs.timer.doAfter(0, function()
+        local app = WM.app()
+        if app then self:checkDockClick(app) end
+      end)
+      return false
+    end
     local now = hs.timer.secondsSinceEpoch()
     if now - (self.lastFollow or 0) > 1 / 60 then self.lastFollow = now; self:follow() end
     return false
@@ -471,7 +495,9 @@ function obj:start()
   end
   self.watcher = hs.application.watcher.new(function(_, event, app)
     if not app or app:bundleID() ~= WM.bundleID then return end
-    if event == hs.application.watcher.activated then activated(app)
+    if event == hs.application.watcher.activated then
+      activated(app)
+      self:checkDockClick(app)
     elseif event == hs.application.watcher.deactivated or event == hs.application.watcher.terminated then
       self.dragTap:stop()
       self.reopenKey:disable()
@@ -492,6 +518,7 @@ function obj:stop()
   self.folderKeys:stop()
   if self.scanTimer then self.scanTimer:stop() end
   if self.soonTimer then self.soonTimer:stop() end
+  if self.dockTimer then self.dockTimer:stop() end
   if self.observer then self.observer:stop(); self.observer = nil end
   for _, key in ipairs(self.hotkeys) do key:delete() end
   self.reopenKey:delete()

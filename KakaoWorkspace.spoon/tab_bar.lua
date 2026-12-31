@@ -5,7 +5,7 @@ TabBar.__index = TabBar
 -- Herdr 사이드바와 같은 모양: 머리줄(제목, 새 폴더, 새 채팅), 폴더 색 글씨와 가는 선으로 된 폴더 제목,
 -- 폴더 안 방 왼쪽의 폴더 색 띠.
 local HEADER, ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, INDENT, PADDING, LIGHT = 26, 24, 22, 8, 10, 12, 8, 7
-local TOGGLE, GRIP, EDGE = 52, 26, 7
+local TOGGLE, GRIP, EDGE = 52, 44, 14
 TabBar.themes = {
   dark = { background = "#262427", text = "#FCFCFA", muted = "#A9A6AD", dim = "#6E6A72", line = "#3A373D",
     raised = "#4A474D", knob = "#5A565F", unread = "#FF5F57" },
@@ -128,8 +128,9 @@ function TabBar.new(onClick, onDrop, onResize)
   self.canvas:level(hs.canvas.windowLevels.normal)
   self.canvas:behavior("moveToActiveSpace")
   self.canvas:clickActivating(false)
-  self.canvas:canvasMouseEvents(true, false, false, false)
-  self.canvas:mouseCallback(function(_, _, _, x, y)
+  self.canvas:canvasMouseEvents(true, false, true, true)
+  self.canvas:mouseCallback(function(_, message, _, x, y)
+    if message ~= "mouseDown" then return self:hoverAt(message ~= "mouseExit" and x, y) end
     if x <= EDGE and not self.rightClick then return self:pressEdge("left", self.canvas:frame().x + x) end
     for _, item in ipairs(self.items) do
       if item.kind ~= "title" and y >= item.y and y <= item.y + item.h
@@ -168,7 +169,23 @@ function TabBar:press(item, y)
   self:checkRelease()
 end
 
+-- 뒤에서 도는 앱은 시스템 커서를 바꿀 수 없어서, 손잡이 위에서는 포인터 옆에 화살표를 그린다.
+function TabBar:hoverAt(x, y)
+  if self.drag then return end
+  local hover
+  if x and x <= EDGE then hover = { edge = "left", x = x, y = y } end
+  for _, item in ipairs(x and self.items or {}) do
+    if item.kind == "grip" and x >= item.x and x <= item.x + item.w and y >= item.y and y <= item.y + item.h then
+      hover = { edge = "right", x = x, y = y }
+    end
+  end
+  if not hover and not self.hover then return end
+  self.hover = hover
+  self:later(function() self:render() end)
+end
+
 function TabBar:pressEdge(edge, x)
+  self.hover = { edge = edge, x = EDGE / 2, y = self.hover and self.hover.y or self.canvas:frame().h / 2 }
   self.drag = { edge = edge, startX = x, startWidth = TabBar.width }
   self.tap:start()
   self:checkRelease()
@@ -203,7 +220,9 @@ function TabBar:release()
   if drag.edge then
     return self:later(function()
       if drag.width then self.onResize(drag.edge, drag.width) end
+      self.hover = nil
       self.onResize(drag.edge)
+      self:render()
     end)
   end
   if not drag.moved then return self:later(function() self.onClick(drag.item, false) end) end
@@ -242,6 +261,13 @@ function TabBar:render()
   local function text(t, x, y, w, h)
     local th = hs.drawing.getTextDrawingSize(t).h
     elements[#elements + 1] = { type = "text", text = t, action = "fill", frame = { x = x, y = y + (h - th) / 2, w = w, h = th } }
+  end
+  local function arrows(cx, cy, color)
+    elements[#elements + 1] = line({ { x = cx - 7, y = cy }, { x = cx + 7, y = cy } }, color)
+    for _, side in ipairs({ -1, 1 }) do
+      elements[#elements + 1] = line({ { x = cx + side * 4, y = cy - 3 }, { x = cx + side * 7, y = cy },
+        { x = cx + side * 4, y = cy + 3 } }, color)
+    end
   end
   local function dot(cx, cy, alpha)
     elements[#elements + 1] = { type = "circle", action = "fill", radius = LIGHT / 2, center = { x = cx, y = cy },
@@ -294,12 +320,9 @@ function TabBar:render()
         x, y, left + width - x - lightSpace, item.h)
       if item.unread then dot(left + width - PADDING / 2 - LIGHT / 2, y + item.h / 2, alpha) end
     elseif item.kind == "grip" then -- 좌우 화살표
-      local cx, cy = item.x + item.w / 2, y + item.h / 2
-      elements[#elements + 1] = line({ { x = cx - 7, y = cy }, { x = cx + 7, y = cy } }, theme.dim)
-      for _, side in ipairs({ -1, 1 }) do
-        elements[#elements + 1] = line({ { x = cx + side * 4, y = cy - 3 }, { x = cx + side * 7, y = cy },
-          { x = cx + side * 4, y = cy + 3 } }, theme.dim)
-      end
+      local on = self.hover and self.hover.edge == "right"
+      elements[#elements + 1] = box(item.x, y, item.w, item.h, item.h / 2, on and theme.knob or theme.line)
+      arrows(item.x + item.w / 2, y + item.h / 2, on and theme.text or theme.dim)
     else -- 화면 모드 토글: 해와 달 중 현재 모드 쪽에 손잡이가 놓인다.
       local half = item.w / 2
       elements[#elements + 1] = box(item.x, y, item.w, item.h, item.h / 2, theme.line)
@@ -313,7 +336,10 @@ function TabBar:render()
     end
   end
   -- 폭 조절 손잡이
-  elements[#elements + 1] = box(2, self.canvas:frame().h / 2 - 14, 2, 28, 1, theme.dim)
+  local hover, height = self.hover, self.canvas:frame().h
+  local onEdge = hover and hover.edge == "left"
+  if onEdge then elements[#elements + 1] = box(0, 0, EDGE, height, 6, theme.raised, 0.6) end
+  elements[#elements + 1] = box(3, height / 2 - 24, 4, 48, 2, onEdge and theme.text or theme.dim)
   for _, item in ipairs(items) do drawItem(item, item.y) end
   if target and target.lineY then
     elements[#elements + 1] = box(left, target.lineY - 1, width, 2, 1, theme.text)
@@ -321,6 +347,11 @@ function TabBar:render()
   if drag then
     local y = drag.item.y + drag.y - drag.startY
     drawItem(drag.item, math.max(0, math.min(self.canvas:frame().h - drag.item.h, y)), true)
+  end
+  if onEdge then
+    local y = math.max(10, math.min(height - 10, hover.y))
+    elements[#elements + 1] = box(hover.x + 14, y - 10, 28, 20, 10, theme.text)
+    arrows(hover.x + 28, y, theme.background)
   end
   self.canvas:replaceElements(elements)
 end
