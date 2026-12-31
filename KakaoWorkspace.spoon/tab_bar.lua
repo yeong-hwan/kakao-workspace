@@ -338,8 +338,7 @@ function TabBar:render()
   -- 폭 조절 손잡이
   local hover, height = self.hover, self.canvas:frame().h
   local onEdge = hover and hover.edge == "left"
-  if onEdge then elements[#elements + 1] = box(0, 0, EDGE, height, 6, theme.raised, 0.6) end
-  elements[#elements + 1] = box(3, height / 2 - 24, 4, 48, 2, onEdge and theme.text or theme.dim)
+  elements[#elements + 1] = box(3, height / 2 - 24, 4, 48, 2, theme.dim)
   for _, item in ipairs(items) do drawItem(item, item.y) end
   if target and target.lineY then
     elements[#elements + 1] = box(left, target.lineY - 1, width, 2, 1, theme.text)
