@@ -5,11 +5,12 @@ TabBar.__index = TabBar
 -- Herdr 사이드바와 같은 모양: 머리줄(제목, 새 폴더, 새 채팅), 폴더 색 글씨와 가는 선으로 된 폴더 제목,
 -- 폴더 안 방 왼쪽의 폴더 색 띠, 방마다 폴더 안 번호.
 local HEADER, ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, INDENT, PADDING, LIGHT = 26, 24, 22, 8, 10, 12, 8, 7
+local TOGGLE = 52
 TabBar.themes = {
   dark = { background = "#262427", text = "#FCFCFA", muted = "#A9A6AD", dim = "#6E6A72", line = "#3A373D",
-    raised = "#4A474D", unread = "#FF5F57" },
+    raised = "#4A474D", knob = "#5A565F", unread = "#FF5F57" },
   light = { background = "#F1F0F2", text = "#262427", muted = "#55515A", dim = "#9A96A0", line = "#DAD7DE",
-    raised = "#D8D5DC", unread = "#E5342B" },
+    raised = "#D8D5DC", knob = "#FFFFFF", unread = "#E5342B" },
 }
 TabBar.mode = "dark"
 TabBar.colors = {
@@ -60,8 +61,8 @@ function TabBar.layout(groups, active, activeFolder, titles, unread, height)
       if ground then ground.h = y - ground.y end
     end
     -- 화면 모드 전환은 맨 아래에 고정한다.
-    items[#items + 1] = { kind = "theme", id = "theme", y = themeY, h = FOLDER_HEIGHT,
-      label = TabBar.mode == "dark" and "☀ 라이트 모드" or "☾ 다크 모드" }
+    items[#items + 1] = { kind = "theme", id = "theme", label = TabBar.mode, y = themeY, h = FOLDER_HEIGHT,
+      x = MARGIN, w = TOGGLE }
     return items, grounds, y + MARGIN - themeY
   end
 
@@ -109,7 +110,7 @@ end
 local FONTS = { folder = { name = ".AppleSystemUIFontDemi", size = 10.5 },
   room = { name = ".AppleSystemUIFont", size = 12.5 }, active = { name = ".AppleSystemUIFontDemi", size = 12.5 },
   number = { name = ".AppleSystemUIFont", size = 12 }, title = { name = ".AppleSystemUIFont", size = 11.5 },
-  theme = { name = ".AppleSystemUIFont", size = 11.5 } }
+  theme = { name = ".AppleSystemUIFont", size = 12 } }
 
 local function styled(kind, text, color, alpha)
   return hs.styledtext.new(text, { font = FONTS[kind], color = { hex = color, alpha = alpha or 1 },
@@ -262,8 +263,16 @@ function TabBar:render()
       text(styled(strong and "active" or "room", item.label, strong and theme.text or theme.muted, alpha),
         x + 18, y, left + width - (x + 18) - lightSpace, item.h)
       if item.unread then dot(left + width - PADDING / 2 - LIGHT / 2, y + item.h / 2, alpha) end
-    else -- 화면 모드 전환
-      text(styled("theme", item.label, theme.dim), left + 4, y, width - 8, item.h)
+    else -- 화면 모드 토글: 해와 달 중 현재 모드 쪽에 손잡이가 놓인다.
+      local half = item.w / 2
+      elements[#elements + 1] = box(item.x, y, item.w, item.h, item.h / 2, theme.line)
+      elements[#elements + 1] = box(item.x + (item.label == "dark" and half or 0) + 2, y + 2, half - 4, item.h - 4,
+        (item.h - 4) / 2, theme.knob)
+      for i, mode in ipairs({ "light", "dark" }) do
+        local glyph = styled("theme", mode == "light" and "☀" or "☾", mode == item.label and theme.text or theme.dim)
+        local w = hs.drawing.getTextDrawingSize(glyph).w + 1
+        text(glyph, item.x + half * (i - 0.5) - w / 2, y, w, item.h)
+      end
     end
   end
   for _, item in ipairs(items) do drawItem(item, item.y) end
