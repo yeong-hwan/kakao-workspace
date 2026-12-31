@@ -173,5 +173,27 @@ test("폴더 번호는 빈 폴더를 건너뜀", function()
   eq(k:numberedFolderTarget(3), nil)
 end)
 
+test("닫았다 다시 연 방은 기억한 폴더로, 권한은 복원하지 않음", function()
+  local k = fixture()
+  k.state.agentAccess.d = "read"
+  k:remember("d", "D")
+  k:remember("a", "A")
+  k:closeRoom("d")
+  k:closeRoom("a")
+  k = FolderKeeper.new(k.state) -- 저장 후 다시 시작
+  k:activate("b")
+  k:openRoom("d2"); k:recall("d2", "D")
+  k:openRoom("a2"); k:recall("a2", "A")
+  k:openRoom("x"); k:recall("x", "처음 보는 방")
+  eq(k:folderOf("d2"), "f2")
+  eq(k:folderOf("a2"), nil) -- 미분류였던 것도 기억
+  eq(k:folderOf("x"), "f1")
+  eq(k.state.agentAccess.d2, nil)
+  k:remember("d2", "D")
+  k:deleteFolder("f2")
+  k:recall("d2", "D") -- 사라진 폴더면 미분류
+  eq(k:folderOf("d2"), nil)
+end)
+
 print(("%d tests, %d failed"):format(count, failed))
 os.exit(failed == 0 and 0 or 1)

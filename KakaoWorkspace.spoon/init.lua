@@ -9,7 +9,12 @@ local TabBar = dofile(here .. "tab_bar.lua")
 local STATE_DIR = os.getenv("HOME") .. "/Library/Application Support/KakaoWorkspace"
 local STATE_FILE = STATE_DIR .. "/state.json"
 
+local function nameKey(title) return hs.hash.SHA256(title) end
+
 function obj:save()
+  for _, id in ipairs(self.keeper:orderedRooms()) do
+    if self.titles[id] then self.keeper:remember(id, nameKey(self.titles[id])) end
+  end
   hs.fs.mkdir(STATE_DIR)
   hs.json.write(self.keeper.state, STATE_FILE, true, true)
 end
@@ -23,7 +28,8 @@ function obj:sync()
     if not visible[id] and WM.isClosed(app, id) then
       -- 다시 열 수 있도록 메모리에만 기억한다.
       if self.titles[id] then
-        table.insert(self.closed, { title = self.titles[id], folder = self.keeper:folderOf(id) })
+        table.insert(self.closed, self.titles[id])
+        self.keeper:remember(id, nameKey(self.titles[id]))
       end
       self.keeper:closeRoom(id)
       self.windows[id], self.titles[id], self.unread[id] = nil, nil, nil
@@ -32,18 +38,18 @@ function obj:sync()
   end
   local new = {}
   for id, win in pairs(visible) do
-    self.titles[id] = win:title()
-    if not self.keeper:hasRoom(id) then new[#new + 1] = id end
+    local title = win:title()
+    -- 막 열린 창은 이름이 아직 없을 수 있다. 이름이 생기면 폴더를 찾아 넣는다.
+    if title ~= "" then
+      self.titles[id] = title
+      if not self.keeper:hasRoom(id) then new[#new + 1] = id end
+    end
   end
   table.sort(new)
   for _, id in ipairs(new) do
     self.keeper:openRoom(id)
     self.isNew[id], changed = true, true
-    local reopening = self.reopening
-    if reopening and reopening.title == self.titles[id] then
-      if not reopening.folder or self.keeper:folder(reopening.folder) then self.keeper:moveRoom(id, reopening.folder) end
-      self.reopening = nil
-    end
+    self.keeper:recall(id, nameKey(self.titles[id]))
   end
   if changed then self:save() end
   return app, visible
@@ -284,21 +290,19 @@ function obj:newChat()
   end
 end
 
--- 마지막으로 닫은 채팅방을 채팅 목록에서 찾아 다시 열고, 있던 폴더에 넣는다.
+-- 마지막으로 닫은 채팅방을 채팅 목록에서 찾아 다시 연다. 폴더는 sync가 기억해 둔 곳에 넣는다.
 function obj:reopenClosed()
   self:sync()
   local open, last = {}, nil
   for _, title in pairs(self.titles) do open[title] = true end
-  repeat last = table.remove(self.closed) until not last or not open[last.title]
+  repeat last = table.remove(self.closed) until not last or not open[last]
   local app = WM.app()
   if not last or not app then return hs.alert.show("다시 열 채팅방이 없습니다.", 1.5) end
-  self.reopening = last
   local function failed(message)
-    self.reopening = nil
     table.insert(self.closed, last)
     hs.alert.show(message, 2)
   end
-  local started = WM.openChat(app, last.title, function(ok)
+  local started = WM.openChat(app, last, function(ok)
     if not ok then failed("채팅 목록에서 방을 찾지 못했습니다.") end
   end)
   if not started then failed("카카오톡 메인 창을 열어주세요.") end

@@ -33,6 +33,7 @@ function FolderKeeper.new(saved, newID)
         lastActive = copy(folders.lastActive),
       },
       agentAccess = copy(saved and saved.agentAccess),
+      remembered = copy(saved and saved.remembered),
       theme = saved and saved.theme,
       width = saved and saved.width,
     },
@@ -113,7 +114,19 @@ function FolderKeeper:openRoom(roomID)
   f.of[roomID] = self.active and self:folderOf(self.active)
 end
 
--- 재식별이 입증되지 않았으므로 닫힌 방의 소속과 권한은 남기지 않는다.
+-- 방을 닫았다 열어도 같은 폴더에 넣도록 key(방 이름의 해시)별로 폴더를 기억한다. false는 미분류다.
+-- 이름이 같다고 같은 방이라는 보장은 없으므로 배치에만 쓰고 권한은 복원하지 않는다.
+function FolderKeeper:remember(roomID, key)
+  self.state.remembered[key] = self:folderOf(roomID) or false
+end
+
+function FolderKeeper:recall(roomID, key)
+  local folderID = self.state.remembered[key]
+  if folderID == nil then return end
+  self:moveRoom(roomID, folderID and self:folder(folderID) and folderID or nil)
+end
+
+-- 닫힌 방의 창 ID에 묶인 소속과 권한은 남기지 않는다.
 function FolderKeeper:closeRoom(roomID)
   local f = self.state.folders
   local index = indexOf(f.order, roomID)
