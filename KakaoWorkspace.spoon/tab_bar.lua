@@ -5,7 +5,7 @@ TabBar.__index = TabBar
 -- Herdr 사이드바와 같은 모양: 머리줄(제목, 새 폴더, 새 채팅), 폴더 색 글씨와 가는 선으로 된 폴더 제목,
 -- 폴더 안 방 왼쪽의 폴더 색 띠.
 local HEADER, ROOM_HEIGHT, FOLDER_HEIGHT, MARGIN, SECTION_GAP, INDENT, PADDING, LIGHT = 26, 24, 22, 8, 10, 12, 8, 7
-local TOGGLE, GRIP, EDGE = 52, 44, 14
+local TOGGLE, GRIP, EDGE, DIVIDER = 52, 44, 14, 9
 TabBar.themes = {
   dark = { background = "#262427", text = "#FCFCFA", muted = "#A9A6AD", dim = "#6E6A72", line = "#3A373D",
     raised = "#4A474D", knob = "#5A565F", unread = "#FF5F57" },
@@ -51,6 +51,8 @@ function TabBar.layout(groups, active, activeFolder, titles, unread, height)
         elseif not expanded then
           for _, roomID in ipairs(group.rooms) do item.unread = item.unread or unread[roomID] end
         end
+      elseif #groups > 1 then -- 폴더와 미분류 방을 나누는 선
+        add({ kind = "divider", id = "divider", label = "-" }, SECTION_GAP, DIVIDER)
       end
       if expanded then
         for _, roomID in ipairs(group.rooms) do
@@ -85,14 +87,14 @@ function TabBar.dropTarget(items, roomID, y)
   local dragged, hit
   for _, item in ipairs(items) do
     if item.id == roomID then dragged = item end
-    if not hit and (item.kind == "folder" or item.kind == "room") and y < item.y + item.h + 1 then hit = item end
+    if not hit and (item.kind == "folder" or item.kind == "room" or item.kind == "divider") and y < item.y + item.h + 1 then hit = item end
   end
   if not dragged or hit == dragged then return nil end
   if not hit then
     if not dragged.folder then return nil end
     local lineY = MARGIN + HEADER + 1
     for _, item in ipairs(items) do
-      if item.kind == "room" and not item.folder then lineY = item.y + item.h + 1 end
+      if item.kind == "divider" or item.kind == "room" and not item.folder then lineY = item.y + item.h + 1 end
     end
     return { lineY = lineY }
   end
@@ -100,6 +102,7 @@ function TabBar.dropTarget(items, roomID, y)
     if not hit.expanded then return { folder = hit.id, chip = hit.id } end
     return { folder = hit.id, index = 1, lineY = hit.y + hit.h + 1 }
   end
+  if hit.kind == "divider" then return { index = 1, lineY = hit.y + hit.h + 1 } end
   local index = 1
   for _, item in ipairs(items) do
     if item.kind == "room" and item.folder == hit.folder and item ~= dragged and item.y + item.h / 2 < y then
@@ -133,7 +136,7 @@ function TabBar.new(onClick, onDrop, onResize)
     if message ~= "mouseDown" then return self:hoverAt(message ~= "mouseExit" and x, y) end
     if x <= EDGE and not self.rightClick then return self:pressEdge("left", self.canvas:frame().x + x) end
     for _, item in ipairs(self.items) do
-      if item.kind ~= "title" and y >= item.y and y <= item.y + item.h
+      if item.kind ~= "title" and item.kind ~= "divider" and y >= item.y and y <= item.y + item.h
         and (not item.x or (x >= item.x and x <= item.x + item.w)) then
         if item.kind == "grip" then self:pressEdge("right", self.canvas:frame().x + x)
         elseif self.rightClick then self:later(function() self.onClick(item, true) end)
@@ -319,6 +322,8 @@ function TabBar:render()
       text(styled(strong and "active" or "room", item.label, strong and theme.text or theme.muted, alpha),
         x, y, left + width - x - lightSpace, item.h)
       if item.unread then dot(left + width - PADDING / 2 - LIGHT / 2, y + item.h / 2, alpha) end
+    elseif item.kind == "divider" then
+      elements[#elements + 1] = box(left + 2, y + item.h / 2, width - 4, 1, 0, theme.dim, 0.6)
     elseif item.kind == "grip" then -- 좌우 화살표
       local on = self.hover and self.hover.edge == "right"
       elements[#elements + 1] = box(item.x, y, item.w, item.h, item.h / 2, on and theme.knob or theme.line)

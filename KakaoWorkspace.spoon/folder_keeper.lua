@@ -55,16 +55,17 @@ function FolderKeeper:hasRoom(roomID)
   return indexOf(self.state.folders.order, roomID) ~= nil
 end
 
--- 첫 항목은 항상 미분류(folder = nil)이고 이후는 폴더 순서다.
+-- 폴더 순서대로이고 마지막 항목은 항상 미분류(folder = nil)다.
 function FolderKeeper:groups()
-  local groups, byID = { { rooms = {} } }, {}
+  local groups, byID, loose = {}, {}, { rooms = {} }
   for _, folder in ipairs(self.state.folders.list) do
     local group = { folder = folder, rooms = {} }
     groups[#groups + 1] = group
     byID[folder.id] = group
   end
+  groups[#groups + 1] = loose
   for _, roomID in ipairs(self.state.folders.order) do
-    local group = byID[self:folderOf(roomID)] or groups[1]
+    local group = byID[self:folderOf(roomID)] or loose
     table.insert(group.rooms, roomID)
   end
   return groups
@@ -80,7 +81,7 @@ end
 
 function FolderKeeper:roomsIn(folderID)
   local _, index = self:folder(folderID)
-  return self:groups()[index + 1].rooms
+  return self:groups()[index].rooms
 end
 
 function FolderKeeper:createFolder(name, color)
@@ -178,8 +179,8 @@ end
 
 -- N번째 폴더로 전환할 때 열 방
 function FolderKeeper:folderTarget(n)
-  local group = self:groups()[n + 1]
-  if not group then return nil end
+  local group = self:groups()[n]
+  if not group or not group.folder then return nil end
   return self.state.folders.lastActive[group.folder.id] or group.rooms[1]
 end
 
@@ -194,7 +195,8 @@ end
 -- 활성 방과 같은 폴더(또는 미분류)의 N번째 방
 function FolderKeeper:siblingRoom(n)
   local folderID = self.active and self:folderOf(self.active)
-  local rooms = folderID and self:roomsIn(folderID) or self:groups()[1].rooms
+  local groups = self:groups()
+  local rooms = folderID and self:roomsIn(folderID) or groups[#groups].rooms
   return rooms[n]
 end
 
